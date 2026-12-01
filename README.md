@@ -95,6 +95,31 @@ docker compose run --rm -e RUN_MONGO_TESTS=1 importer python -m unittest tests.t
 
 Expected result: 1 test passed.
 
+
+#### Data Validation
+Import the test dataset into a separate, initially empty database:
+
+```bash
+docker compose -p sensor-validation up -d mongo
+docker compose -p sensor-validation run --rm importer python -m app.main --csv /app/data/test_validation.csv --output /app/reports/validation-test
+```
+
+Expected results:
+
+- 8 source records.
+- 5 inserted readings.
+- 1 duplicate.
+- 2 rejected records.
+- 1 suspected sampling gap of 85 seconds.
+
+Inspect `import_audit.json`, `rejected_rows.csv` and `quality_flags.csv` in the generated run folder inside `reports/validation-test/`.
+
+Shut down the test environment:
+
+```bash
+docker compose -p sensor-validation down
+```
+
 #### Duplicate Prevention
 Repeat the original import:
 
