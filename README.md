@@ -24,7 +24,7 @@ git clone https://github.com/LuisBarbosa02/Environmental-Sensor-Batch-Monitoring
 cd Environmental-Sensor-Batch-Monitoring
 ```
 
-The dataset is downloaded automatically if missing. See the [dataset instructions](data/README.md) if the download fails.
+The original dataset is included in the repository under `data/` and is distributed under the [CC0 1.0 license](https://creativecommons.org/publicdomain/zero/1.0/).
 
 ### Running Project
 Build and run the Docker containers:

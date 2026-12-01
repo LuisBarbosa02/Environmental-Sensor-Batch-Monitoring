@@ -1,6 +1,5 @@
 __pycache__/
 venv/
-data/iot_telemetry_data.csv
 evidence/
 .ipynb_checkpoints/
 reports/
