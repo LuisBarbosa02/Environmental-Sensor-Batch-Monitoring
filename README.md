@@ -41,10 +41,16 @@ Verify the number of stored readings:
 docker compose exec mongo mongosh environmental_monitoring --quiet --eval 'db.readings.countDocuments({})'
 ```
 
-The original dataset should produce 405,171 unique readings.
+The original dataset should produce 405,171 unique readings in an initially empty database.
 
 ### Using the Reports
-Open `reports/latest_run.json` to locate the latest run. Analyst reports should only be used when the status is `completed` and `reports_ready` is `true`.
+Open `reports/latest_run.json` to locate the latest run:
+
+```bash
+cat reports/latest_run.json
+```
+
+Analyst reports should only be used when the status is `completed` and `reports_ready` is `true`.
 
 **Environmental analyst:**
 
@@ -53,28 +59,117 @@ Open `reports/latest_run.json` to locate the latest run. Analyst reports should 
 - `quality_flags.csv`: unusual readings and suspected sampling problems.
 - `sampling_summary.csv`: estimated sampling intervals.
 
+Open the CSV reports in a spreadsheet to examine measurements by device and date. Quality flags indicate possible issues rather than confirmed sensor failures.
+
 **IT operator:**
 
 - `import_audit.json`: import results and system failures.
 - `rejected_rows.csv`: rejected records and their reasons.
 
-If an import fails, investigate the error and rerun the importer using the same input.
+Check the system status and database logs:
+
+```bash
+docker compose ps -a
+docker compose logs mongo
+```
+
+If an import fails, investigate the error, resolve its cause and rerun the importer using the same input.
 
 ### Testing
-Run the unit tests:
+
+#### Unit Tests
+Test data validation, duplicate detection, failure handling, recovery and report accuracy using an in-memory storage implementation:
 
 ```bash
 docker compose run --rm --no-deps importer python -m unittest tests.test_pipeline -v
 ```
 
-Run the MongoDB integration test:
+Expected result: 8 tests passed.
+
+#### MongoDB Integration Test
+Test database operations, validation, duplicate prevention, recovery and report generation using MongoDB:
 
 ```bash
 docker compose run --rm -e RUN_MONGO_TESTS=1 importer python -m unittest tests.test_mongo -v
 ```
 
+Expected result: 1 test passed.
+
+#### Duplicate Prevention
+Repeat the original import:
+
+```bash
+docker compose run --rm importer
+```
+
+The import audit should report zero new records, and the database should still contain 405,171 readings.
+
+#### Failure and Recovery
+Start a separate Docker Compose project with an initially empty database:
+
+```bash
+docker compose -p sensor-verification up -d mongo
+```
+
+Simulate an interruption after one completed batch:
+
+```bash
+docker compose -p sensor-verification run --rm importer python -m app.main --fail-after-batches 1 --output /app/reports/verification
+```
+
+The import should fail after storing 1,000 readings.
+
+Retry the import:
+
+```bash
+docker compose -p sensor-verification run --rm importer python -m app.main --output /app/reports/verification
+```
+
+The import should complete with 405,171 stored readings and no additional duplicate records.
+
+Simulate database unavailability:
+
+```bash
+docker compose -p sensor-verification stop mongo
+docker compose -p sensor-verification run --rm --no-deps importer python -m app.main --output /app/reports/verification
+```
+
+The import should fail and report that the database is unreachable.
+
+Inspect the import audits inside `reports/verification/` to verify the results of each execution.
+
+#### Persistent Storage
+Recreate the test database container:
+
+```bash
+docker compose -p sensor-verification down
+docker compose -p sensor-verification up -d mongo
+```
+
+Once MongoDB is healthy, verify that the readings remain stored:
+
+```bash
+docker compose -p sensor-verification exec mongo mongosh environmental_monitoring --quiet --eval 'db.readings.countDocuments({})'
+```
+
+Expected result: 405,171 readings.
+
+Retry the import to confirm recovery after database unavailability:
+
+```bash
+docker compose -p sensor-verification run --rm importer python -m app.main --output /app/reports/verification
+```
+
+The import should complete without inserting additional readings.
+
+Shut down the test environment:
+
+```bash
+docker compose -p sensor-verification down
+```
+
 ### Shutdown
-Shut down the Docker containers while preserving stored data:
+Shut down the main Docker containers while preserving stored data:
 
 ```bash
 docker compose down
