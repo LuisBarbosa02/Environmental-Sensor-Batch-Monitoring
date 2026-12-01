@@ -1,6 +1,0 @@
-device,timestamp_utc,temp,humidity,co,lpg,smoke,light,motion,needs_review
-station-1,2020-07-12T00:00:00.000000+00:00,22.0,50.0,0.004,0.007,0.02,False,True,False
-station-1,2020-07-12T00:00:05.000000+00:00,23.0,50.0,0.004,0.007,0.02,False,True,False
-station-1,2020-07-12T00:00:10.000000+00:00,24.0,50.0,0.004,0.007,0.02,False,True,False
-station-1,2020-07-12T00:00:15.000000+00:00,25.0,50.0,0.004,0.007,0.02,False,True,False
-station-1,2020-07-12T00:01:40.000000+00:00,26.0,50.0,0.004,0.007,0.02,False,True,True

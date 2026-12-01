@@ -1,2 +1,0 @@
-device,timestamp_utc,type,metric,value,detail
-station-1,2020-07-12T00:01:40.000000+00:00,suspected_gap,interval_s,85.0,Previous: 2020-07-12T00:00:15.000000+00:00

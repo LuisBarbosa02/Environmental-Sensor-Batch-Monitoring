@@ -1,2 +1,0 @@
-device,records,observed_median_interval_s,suspected_gap_threshold_s,dense_threshold_s
-station-1,5,5.0,25.0,1.0

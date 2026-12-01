@@ -1,3 +1,0 @@
-source_row,reason,original_record_json
-8,humidity outside 0–100 percent,"{""ts"": ""1594512020"", ""device"": ""station-1"", ""co"": ""0.004"", ""humidity"": ""120"", ""light"": ""false"", ""lpg"": ""0.007"", ""motion"": ""true"", ""smoke"": ""0.02"", ""temp"": ""22""}"
-9,conflicting measurement for existing key; original retained,"{""ts"": ""1594512000"", ""device"": ""station-1"", ""co"": ""0.004"", ""humidity"": ""50"", ""light"": ""false"", ""lpg"": ""0.007"", ""motion"": ""true"", ""smoke"": ""0.02"", ""temp"": ""99""}"
