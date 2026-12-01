@@ -1,0 +1,9 @@
+ts,device,co,humidity,light,lpg,motion,smoke,temp
+1594512000,station-1,0.004,50,false,0.007,true,0.02,22
+1594512005,station-1,0.004,50,false,0.007,true,0.02,23
+1594512010,station-1,0.004,50,false,0.007,true,0.02,24
+1594512015,station-1,0.004,50,false,0.007,true,0.02,25
+1594512100,station-1,0.004,50,false,0.007,true,0.02,26
+1594512000,station-1,0.004,50,false,0.007,true,0.02,22
+1594512020,station-1,0.004,120,false,0.007,true,0.02,22
+1594512000,station-1,0.004,50,false,0.007,true,0.02,99

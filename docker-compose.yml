@@ -1,0 +1,29 @@
+services:
+  mongo:
+    image: mongo:latest
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping:1}).ok === 1 ? quit(0) : quit(1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  importer:
+    build: .
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DATABASE: environmental_monitoring
+      CSV_PATH: /app/data/iot_telemetry_data.csv
+      REPORT_DIR: /app/reports
+      BATCH_SIZE: "1000"
+      DOWNLOAD_DATA_IF_MISSING: "1"
+      SOURCE_START_DATE: "${SOURCE_START_DATE:-2020-07-12}"
+      SOURCE_END_DATE: "${SOURCE_END_DATE:-2020-07-21}"
+    volumes:
+      - ./data:/app/data
+      - ./reports:/app/reports
+    depends_on:
+      mongo:
+        condition: service_healthy
+volumes:
+  mongo_data:
