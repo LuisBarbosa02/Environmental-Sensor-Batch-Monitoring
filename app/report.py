@@ -1,104 +1,97 @@
-"""
-Generate reports for analysts from stored readings.
-"""
+"""Write detailed readings and station summaries from the stored documents."""
 import csv
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import timedelta
-from statistics import median, quantiles
-from .validation import METRICS, EPOCH
+from itertools import groupby
+from statistics import fmean
+
+from . import quality, temperature
+from .validation import EPOCH
 
 
-def write_csv(path, fields, rows):
-    with path.open('w', encoding='utf-8', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(rows)
+@contextmanager
+def writer(path, fields):
+    with path.open('w', encoding='utf-8', newline='') as stream:
+        table = csv.DictWriter(stream, fieldnames=fields)
+        table.writeheader()
+        yield table
 
 
-def stamp(us):
-    return (EPOCH + timedelta(microseconds=us)).isoformat(timespec='microseconds')
+def station_summary(device, docs, metrics, readings, flags):
+    rates = quality.sampling(device, docs)
+    limits = quality.limits_for(docs, metrics)
+    daily = {}
+    previous = None
+    n_flags = 0
+    for doc in docs:
+        # The BSON date alone has millisecond precision. Use the original microsecond key.
+        stamp = EPOCH + timedelta(microseconds=doc['timestamp_us'])
+        iso = stamp.isoformat(timespec='microseconds')
+        day = stamp.date()
+        if day not in daily:
+            daily[day] = dict(device=device, date_utc=day.isoformat(), records=0, hours=set(),
+                              flagged_readings=0, suspected_gaps=0, dense_intervals=0,
+                              values=defaultdict(list))
+        group = daily[day]
+        group['records'] += 1
+        group['hours'].add(stamp.hour)
+        for field in metrics:
+            if field in doc['measurements']:
+                group['values'][field].append(doc['measurements'][field])
+        found = list(quality.flags_for(doc, metrics, limits, previous, rates))
+        for kind, metric, value, detail in found:
+            flags.writerow(dict(device=device, timestamp_utc=iso, type=kind, metric=metric,
+                                value=value, detail=detail))
+            group['suspected_gaps'] += kind == 'suspected_gap'
+            group['dense_intervals'] += kind == 'dense_interval'
+        group['flagged_readings'] += bool(found)
+        n_flags += len(found)
+        previous = doc['timestamp_us']
+        readings.writerow(dict(device=device, timestamp_utc=iso, needs_review=bool(found),
+                               **{m: doc['measurements'].get(m, '') for m in metrics}))
+    for row in daily.values():
+        row['hours_covered'] = len(row.pop('hours'))
+        values = row.pop('values')
+        for field in metrics:
+            series = values[field]
+            row[field + '_count'] = len(series)
+            for name, operation in [('min', min), ('mean', fmean), ('max', max)]:
+                row[field + '_' + name] = operation(series) if series else None
+    return daily, rates, n_flags
 
 
-def generate_reports(store, folder):
-    devices = defaultdict(list)
-    for doc in store.readings():
-        devices[doc['device']].append(doc)
-    summary, flags, sampling = [], [], []
-    reading_rows = []
-    for device, readings in devices.items():
-        readings.sort(key=lambda d: d['timestamp_us'])
-        intervals = [(b['timestamp_us'] - a['timestamp_us']) / 1e6
-                     for a, b in zip(readings, readings[1:])]
-        typical = median(intervals) if intervals else None
-        limits = {}
-        for field in METRICS:
-            values = [d['measurements'][field] for d in readings if field in d['measurements']]
-            if len(values) >= 4:
-                q1, _, q3 = quantiles(values, n=4, method='inclusive')
-                width = q3 - q1
-                if width > 0:
-                    limits[field] = (q1 - 1.5 * width, q3 + 1.5 * width)
-        sampling.append({'device': device, 'records': len(readings),
-                         'observed_median_interval_s': typical,
-                         'suspected_gap_threshold_s': typical * 5 if typical else '',
-                         'dense_threshold_s': typical / 5 if typical else ''})
-        daily = {}
-        previous = None
-        for doc in readings:
-            us = doc['timestamp_us']
-            iso = stamp(us)
-            date = iso[:10]
-            group = daily.setdefault(date, {'records': 0, 'flagged_readings': 0,
-                                             'suspected_gaps': 0, 'dense_intervals': 0,
-                                             'metrics': defaultdict(list)})
-            group['records'] += 1
-            flagged = False
-            def flag(kind, metric='', value='', detail=''):
-                flags.append({'device': device, 'timestamp_utc': iso, 'type': kind,
-                              'metric': metric, 'value': value, 'detail': detail})
-            for field in METRICS:
-                if field not in doc['measurements']:
-                    flag('missing_metric', field)
-                    flagged = True
-                    continue
-                value = doc['measurements'][field]
-                group['metrics'][field].append(value)
-                if field in limits and not limits[field][0] <= value <= limits[field][1]:
-                    flag('statistical_outlier', field, value, 'Outside device-wide 1.5 IQR fences')
-                    flagged = True
-                elif field == 'temp' and value == 0:
-                    flag('review_zero_temperature', field, value, 'Not necessarily invalid')
-                    flagged = True
-            if previous is not None and typical:
-                delta = (us - previous) / 1e6
-                if delta > 5 * typical:
-                    flag('suspected_gap', 'interval_s', round(delta, 6), f'Previous: {stamp(previous)}')
-                    group['suspected_gaps'] += 1
-                    flagged = True
-                elif delta < typical / 5:
-                    flag('dense_interval', 'interval_s', round(delta, 6), f'Previous: {stamp(previous)}')
-                    group['dense_intervals'] += 1
-                    flagged = True
-            previous = us
-            group['flagged_readings'] += int(flagged)
-            reading_rows.append({'device': device, 'timestamp_utc': iso,
-                                 **{k: doc['measurements'].get(k, '') for k in (*METRICS, 'light', 'motion')},
-                                 'needs_review': flagged})
-        for date, group in daily.items():
-            row = {'device': device, 'date_utc': date, **{k: v for k, v in group.items() if k != 'metrics'}}
-            for field in METRICS:
-                values = group['metrics'][field]
-                for name, value in [('count', len(values)), ('min', min(values) if values else ''),
-                                    ('mean', sum(values) / len(values) if values else ''),
-                                    ('max', max(values) if values else '')]:
-                    row[f'{field}_{name}'] = value
-            summary.append(row)
-    fields = ['device', 'date_utc', 'records', 'flagged_readings', 'suspected_gaps', 'dense_intervals']
-    fields += [f'{m}_{stat}' for m in METRICS for stat in ('count', 'min', 'mean', 'max')]
-    write_csv(folder / 'readings.csv', ['device', 'timestamp_utc', *METRICS, 'light', 'motion', 'needs_review'], reading_rows)
-    write_csv(folder / 'daily_summary.csv', fields, summary)
-    write_csv(folder / 'quality_flags.csv', ['device', 'timestamp_utc', 'type', 'metric', 'value', 'detail'], flags)
-    write_csv(folder / 'sampling_summary.csv', ['device', 'records', 'observed_median_interval_s',
-              'suspected_gap_threshold_s', 'dense_threshold_s'], sampling)
-    return {'reported_records': sum(r['records'] for r in summary),
-            'device_days': len(summary), 'quality_flags': len(flags), 'devices': len(devices)}
+def generate_reports(store, folder, delivery, metrics):
+    supplied = delivery.summarize()
+    summary, sampling = {}, []
+    n_flags = 0
+    fields = ('device', 'timestamp_utc', *metrics, 'needs_review')
+    flag_fields = ('device', 'timestamp_utc', 'type', 'metric', 'value', 'detail')
+    with writer(folder / 'readings.csv', fields) as readings, writer(folder / 'quality_flags.csv', flag_fields) as flags:
+        # MongoStore returns device/time order. Process one station at a time.
+        for device, group in groupby(store.readings(), key=lambda d: d['device']):
+            daily, rates, count = station_summary(device, list(group), metrics, readings, flags)
+            sampling.append(rates)
+            summary.update({(device, day): row for day, row in daily.items()})
+            n_flags += count
+    daily_fields = ['device', 'date_utc', 'records', 'hours_covered', 'flagged_readings',
+                    'suspected_gaps', 'dense_intervals']
+    daily_fields.extend(f'{m}_{s}' for m in metrics for s in ('count', 'min', 'mean', 'max'))
+    with writer(folder / 'daily_summary.csv', daily_fields) as table:
+        table.writerows(summary.values())
+    with writer(folder / 'sampling_summary.csv', quality.SAMPLING_FIELDS) as table:
+        table.writerows(sampling)
+    decisions = temperature.review(summary, supplied, delivery.expected_date)
+    with writer(folder / 'temperature_review.csv', temperature.COLUMNS) as table:
+        table.writerows(decisions)
+    holds = [{k: row[k] for k in ('device', 'date_utc', 'decision')}
+             for row in decisions if row['decision'].startswith('hold')]
+    input_dates = {day for _, day in supplied}
+    target = delivery.expected_date
+    if target is None and len(input_dates) == 1:
+        target = next(iter(input_dates))
+    held = any(r['date_utc'] == str(target) for r in holds)
+    return dict(reported_records=sum(r['records'] for r in summary.values()),
+                device_days=len(summary), devices=len(sampling), quality_flags=n_flags,
+                holds=holds, delivery_held=held,
+                review_candidates=sum(row['decision'] == 'review readings' for row in decisions))

@@ -1,7 +1,9 @@
 """
-Retrieve original Kaggle data.
+Verify source files and recover the original Kaggle archive if requested.
 """
+import csv
 import hashlib
+import os
 import shutil
 import tempfile
 import urllib.request
@@ -31,3 +33,19 @@ def download_source(path):
             if hashlib.file_digest(f, 'sha256').hexdigest() != SHA256:
                 raise ValueError('Downloaded CSV differs from the reviewed dataset')
         candidate.replace(path)
+
+
+def inspect_source(path):
+    """Measure the delivery independently so an interruption can report unread rows."""
+    if (not path.exists() and path.name == 'iot_telemetry_data.csv'
+            and os.getenv('DOWNLOAD_DATA_IF_MISSING', '0') == '1'):
+        download_source(path)
+    with path.open('rb') as file:
+        checksum = hashlib.file_digest(file, 'sha256').hexdigest()
+    with path.open(encoding='utf-8-sig', newline='') as file:
+        rows = csv.reader(file, strict=True)
+        next(rows, None)
+        total = sum(1 for row in rows if row)
+    if not total:
+        raise ValueError('the input file has no readings')
+    return {'source_sha256': checksum, 'source_total': total}

@@ -10,9 +10,12 @@ services:
       retries: 20
   importer:
     build: .
+    user: "${HOST_UID:-0}:${HOST_GID:-0}"
     environment:
       MONGO_URI: mongodb://mongo:27017
-      MONGO_DATABASE: environmental_monitoring
+      MONGO_DATABASE: "${MONGO_DATABASE:-temperature_monitoring}"
+      EXTRA_METRICS: "${EXTRA_METRICS:-}"
+      REFERENCE_START: "${REFERENCE_START:-2020-07-13}"
       CSV_PATH: /app/data/iot_telemetry_data.csv
       REPORT_DIR: /app/reports
       BATCH_SIZE: "1000"

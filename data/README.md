@@ -1,4 +1,3 @@
-
 # Dataset
 
 Stafford, G. A. (2020). *Environmental Sensor Telemetry Data*. Kaggle. https://www.kaggle.com/datasets/garystafford/environmental-sensor-data-132k

@@ -7,32 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from datetime import timezone
+from unittest.mock import patch
 from app.validation import parse_row, key
 from app.importer import run_import
-
-
-class MemoryStore:
-    def __init__(self):
-        self.docs = {}
-    def ping(self):
-        pass
-    def setup(self):
-        self.ping()
-    def existing(self, keys):
-        return {k: self.docs[k] for k in keys if k in self.docs}
-    def insert(self, docs):
-        for doc in docs:
-            self.docs[key(doc)] = doc
-        return len(docs)
-    def count(self):
-        return len(self.docs)
-    def readings(self):
-        return iter(self.docs.values())
-
-
-def row(ts='1594512000.123456', **updates):
-    return dict(ts=ts, device='station-1', temp='22', humidity='50', co='0.004',
-                lpg='0.007', smoke='0.02', light='False', motion='True') | updates
+from tests.support import MemoryStore, row
 
 
 class ValidationTests(unittest.TestCase):
@@ -40,14 +18,15 @@ class ValidationTests(unittest.TestCase):
         d = parse_row(row())
         self.assertEqual(d['timestamp_us'], 1594512000123456)
         self.assertEqual(d['timestamp'].tzinfo, timezone.utc)
-        self.assertIs(d['measurements']['light'], False)
+        self.assertEqual(d["measurements"], {"temp": 22.0})
+        self.assertIs(parse_row(row(), ("temp", "light"))["measurements"]["light"], False)
 
     def test_invalid_records(self):
         for changed in [dict(ts='bad'), dict(ts='NaN'), dict(ts='0'), dict(ts='1694512000'), dict(humidity='101'),
                         dict(temp='-300'), dict(co='-1'), dict(smoke='inf'),
                         dict(light='perhaps'), dict(device=''), dict(lpg='')]:
             with self.subTest(changed=changed), self.assertRaises(ValueError):
-                parse_row(row() | changed)
+                parse_row(row() | changed, ("temp", "humidity", "co", "smoke", "lpg", "light", "motion"))
 
     def test_different_devices_and_microseconds(self):
         self.assertNotEqual(key(parse_row(row())), key(parse_row(row(device='station-2'))))
@@ -72,7 +51,7 @@ class PipelineTests(unittest.TestCase):
         return run_import(self.store, self.source, self.root / 'reports', batch_size=2, **kwargs)
 
     def test_duplicate_conflict_invalid_and_retry(self):
-        self.write([row(), row(), row(temp='99'), row('1594512005', humidity='-1'), row('1594512010')])
+        self.write([row(), row(), row(temp='99'), row('1594512005', temp='-300'), row('1594512010')])
         a, folder = self.run_batch()
         self.assertEqual((a['status'], a['source_rows'], a['inserted'], a['duplicates'], a['rejected'], a['conflicts']),
                          ('completed', 5, 2, 1, 2, 1))
@@ -114,6 +93,24 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(int(summary[0]['suspected_gaps']), 1)
         with (folder / 'quality_flags.csv').open() as f:
             self.assertTrue(any(x['type'] == 'suspected_gap' for x in csv.DictReader(f)))
+
+    def test_report_failure_and_recovery(self):
+        self.write([row()])
+        with patch('app.importer.generate_reports', side_effect=OSError('report write failed')):
+            audit, folder = self.run_batch()
+        self.assertFalse(audit['reports_ready'])
+        self.assertEqual(audit['status'], 'failed')
+        self.assertEqual(audit['database_status_at_end'], 'reachable')
+        self.assertEqual(json.loads((folder / 'import_audit.json').read_text())['error_type'], 'OSError')
+        retry, _ = self.run_batch()
+        self.assertEqual((retry['status'], retry['duplicates']), ('completed', 1))
+
+    def test_batch_size_limit(self):
+        self.write([row()])
+        for size in (0, 1001):
+            audit, _ = run_import(self.store, self.source, self.root / 'reports', batch_size=size)
+            self.assertEqual(audit['status'], 'failed')
+            self.assertEqual(self.store.count(), 0)
 
     def test_database_unavailable(self):
         self.write([row()])

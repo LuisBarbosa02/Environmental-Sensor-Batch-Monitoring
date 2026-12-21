@@ -1,0 +1,38 @@
+"""Insert one batch without overwriting earlier readings or counting retries twice."""
+import json
+from .validation import key
+
+
+def write_batch(store, rows, rejects, audit, delivery):
+    valid_keys = [key(doc) for _, _, doc, _ in rows if doc is not None]
+    existing = store.existing(valid_keys)
+    new = []
+    rejected = duplicates = conflicts = 0
+    for line, selected, doc, error in rows:
+        if doc is not None:
+            identity = key(doc)
+            if identity not in existing:
+                new.append(doc)
+                existing[identity] = doc
+            elif existing[identity]['measurements'] == doc['measurements']:
+                duplicates += 1
+            else:
+                conflicts += 1
+                error = 'conflicting measurement for existing key, original retained'
+            if not error:
+                delivery.add(doc)
+        if error:
+            rejects.writerow([line, error, json.dumps(selected)])
+            reasons = audit['rejection_reasons']
+            reasons[error] = reasons.get(error, 0) + 1
+            rejected += 1
+
+    audit['write_outcome_uncertain'] = bool(new)
+    inserted = store.insert(new)
+    if inserted != len(new):
+        raise RuntimeError('unexpected write count, check for concurrent imports and retry')
+    audit['write_outcome_uncertain'] = False
+    audit['inserted'] += inserted
+    audit['duplicates'] += duplicates
+    audit['rejected'] += rejected
+    audit['conflicts'] += conflicts

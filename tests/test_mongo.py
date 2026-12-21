@@ -10,7 +10,7 @@ from uuid import uuid4
 from app.database import MongoStore
 from app.config import MONGO_URI
 from app.importer import run_import
-from tests.test_pipeline import row
+from tests.support import row
 
 
 @unittest.skipUnless(os.getenv('RUN_MONGO_TESTS') == '1', 'requires real MongoDB; opt in with RUN_MONGO_TESTS=1')
@@ -23,7 +23,7 @@ class MongoIntegration(unittest.TestCase):
                 root = Path(temp)
                 source = root / 'fixture.csv'
                 records = [row(str(1594512000 + 5 * i)) for i in range(5)]
-                records.extend([records[0], row('1594512025', humidity='101'), row(temp='99', ts='1594512000')])
+                records.extend([records[0], row('1594512025', temp='bad'), row(temp='99', ts='1594512000')])
                 with source.open('w', newline='') as f:
                     writer = csv.DictWriter(f, fieldnames=list(row()))
                     writer.writeheader()
@@ -34,6 +34,8 @@ class MongoIntegration(unittest.TestCase):
                 self.assertEqual((b['status'], b['inserted'], b['duplicates'], b['rejected'], store.count()),
                                  ('completed', 3, 3, 2, 5))
                 self.assertTrue(b['reconciled'])
+                self.assertFalse(b['reports_ready'])
+                self.assertEqual(store.collection.find_one()['measurements'].keys(), {'temp'})
                 c, _ = run_import(store, source, root / 'reports', 2)
                 self.assertEqual((c['inserted'], store.count()), (0, 5))
                 with (folder / 'readings.csv').open() as f:

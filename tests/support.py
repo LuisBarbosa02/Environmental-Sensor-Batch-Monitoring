@@ -1,0 +1,26 @@
+"""In-memory storage and sample rows shared by the tests."""
+from app.validation import key
+
+
+class MemoryStore:
+    def __init__(self):
+        self.docs = {}
+    def ping(self):
+        pass
+    def setup(self):
+        self.ping()
+    def existing(self, keys):
+        return {k: self.docs[k] for k in keys if k in self.docs}
+    def insert(self, docs):
+        for doc in docs:
+            self.docs[key(doc)] = doc
+        return len(docs)
+    def count(self):
+        return len(self.docs)
+    def readings(self):
+        return (self.docs[k] for k in sorted(self.docs))
+
+
+def row(ts='1594512000.123456', **updates):
+    return dict(ts=ts, device='station-1', temp='22', humidity='50', co='0.004',
+                lpg='0.007', smoke='0.02', light='False', motion='True') | updates

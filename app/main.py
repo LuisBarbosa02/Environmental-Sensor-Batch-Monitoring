@@ -1,9 +1,9 @@
-"""
-Run one import.
-"""
+"""Run the full sample or check one incoming UTC delivery."""
 import argparse
 import logging
+from datetime import date
 from pathlib import Path
+
 from .config import MONGO_URI, DATABASE, CSV_PATH, REPORT_DIR, BATCH_SIZE
 from .database import MongoStore
 from .importer import run_import
@@ -14,14 +14,23 @@ def main():
     parser.add_argument('--csv', type=Path, default=CSV_PATH)
     parser.add_argument('--output', type=Path, default=REPORT_DIR)
     parser.add_argument('--batch-size', type=int, default=BATCH_SIZE)
-    parser.add_argument('--fail-after-batches', type=int, help='Controlled test interruption only')
+    parser.add_argument('--expected-date', type=date.fromisoformat, help='Require one UTC date (YYYY-MM-DD)')
+    parser.add_argument('--fail-after-batches', type=int, help='Controlled interruption for tests')
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s | %(levelname)s | %(message)s')
     store = MongoStore(MONGO_URI, DATABASE)
     try:
-        audit, folder = run_import(store, args.csv, args.output, args.batch_size, args.fail_after_batches)
+        audit, folder = run_import(store, args.csv, args.output, args.batch_size,
+                                   args.fail_after_batches, args.expected_date)
         print(f"{audit['status']}: {folder / 'import_audit.json'}")
-        return 0 if audit['status'] == 'completed' else 1
+        if audit['status'] != 'completed':
+            return 1
+        print(f"Inserted {audit['inserted']}, duplicates {audit['duplicates']}, rejected {audit['rejected']}.")
+        if not audit['reports_ready']:
+            print('Hold this delivery. Check holds and rejection_reasons in import_audit.json.')
+            return 2
+        print(f"Held station-days: {len(audit['holds'])}. Review candidates: {audit['review_candidates']}.")
+        return 0
     finally:
         store.close()
 
