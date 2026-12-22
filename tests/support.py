@@ -1,4 +1,5 @@
 """In-memory storage and sample rows shared by the tests."""
+from app.config import STATIONS
 from app.validation import key
 
 
@@ -22,5 +23,5 @@ class MemoryStore:
 
 
 def row(ts='1594512000.123456', **updates):
-    return dict(ts=ts, device='station-1', temp='22', humidity='50', co='0.004',
+    return dict(ts=ts, device=STATIONS[0], temp='22', humidity='50', co='0.004',
                 lpg='0.007', smoke='0.02', light='False', motion='True') | updates

@@ -5,7 +5,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from app.config import selected_metrics
+from app.config import STATIONS, selected_metrics
 from app.importer import run_import
 from app.preprocess import prepare, records
 from tests.support import MemoryStore
@@ -46,7 +46,7 @@ class PreprocessingTests(unittest.TestCase):
         self.assertEqual(list(records(self.result, mapping=mapping)), result)
 
     def test_enabled_fields_reach_storage_and_reports(self):
-        self.source.write_text('device,ts,temp,humidity,light,co\nA,1594512000,21.5,71,True,bad\n')
+        self.source.write_text(f'device,ts,temp,humidity,light,co\n{STATIONS[0]},1594512000,21.5,71,True,bad\n')
         store = MemoryStore()
         metrics = selected_metrics('humidity, light')
         audit, folder = run_import(store, self.source, self.root, metrics=metrics)

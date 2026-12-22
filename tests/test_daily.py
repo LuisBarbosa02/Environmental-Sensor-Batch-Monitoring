@@ -72,6 +72,39 @@ class DailyWorkflow(unittest.TestCase):
         audit = self.send(samples(16)[5:], 16)
         self.assertFalse(audit['reports_ready'])
         self.assertEqual(self.decision(16)['decision'], 'hold - missing hours')
+        self.assertEqual(audit['holds'][0]['missing_hours_utc'], [0])
+        self.assertEqual(audit['holds'][0]['received_records'], 95)
+
+    def test_unregistered_device_is_rejected(self):
+        delivery = samples(16)
+        audit = self.send(delivery + [('unknown', delivery[0][1], 25)], 16)
+        self.assertEqual(audit['rejection_reasons'], {'unregistered station': 1})
+        self.assertFalse(audit['reports_ready'])
+        self.assertEqual(audit['inserted'], 300)
+        self.assertTrue(self.send(delivery, 16)['reports_ready'])
+
+    def test_daily_replay_excludes_later_observations(self):
+        baseline = self.send(samples(16, 22), 16)
+        self.send(samples(17, 40), 17)
+        replay = self.send(samples(16, 22), 16)
+        self.assertTrue(replay['reports_ready'])
+        self.assertEqual(replay['later_records_excluded'], 300)
+        self.assertEqual(replay['reported_records'], baseline['reported_records'])
+        self.assertEqual(self.store.count(), baseline['reported_records'] + 300)
+        for name in ('readings', 'daily_summary', 'sampling_summary', 'quality_flags', 'temperature_review'):
+            before = self.root / baseline['run_id'] / (name + '.csv')
+            after = self.root / replay['run_id'] / (name + '.csv')
+            self.assertEqual(before.read_bytes(), after.read_bytes(), name)
+
+    def test_delivery_diagnostics_exclude_stored_and_repeated_rows(self):
+        complete = samples(16)
+        self.send(complete, 16)
+        audit = self.send(complete[5:] + complete[5:10], 16)
+        self.assertFalse(audit['reports_ready'])
+        hold, = audit['holds']
+        self.assertEqual(hold['received_records'], 95)
+        self.assertEqual(hold['missing_hours_utc'], [0])
+        self.assertEqual(hold['reference_count'], 100)
 
     def test_sparse_dense_and_inclusive_limits(self):
         for day, count in [(16, 90), (17, 110), (18, 24), (19, 111)]:

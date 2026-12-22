@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import audit as audit_log
 from .batch import write_batch
-from .config import END, METRICS, START
+from .config import END, METRICS, START, STATIONS
 from .coverage import Delivery
 from .preprocess import records
 from .report import generate_reports
@@ -45,14 +45,14 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
         audit.update(database_connected=True, stored_before=store.count())
         audit_log.save(folder, audit)
         delivery = Delivery(expected_date)
-        rows = records(path, expected_date, metrics)
+        rows = records(path, expected_date, metrics, stations=STATIONS)
         try:
             load_batches(store, rows, folder, audit, batch_size, fail_after_batches, delivery)
         finally:
             rows.close()
         audit_log.reconcile(audit, store.count())
         audit.update(generate_reports(store, folder, delivery, metrics))
-        if audit['reported_records'] != audit['stored_after']:
+        if audit['reported_records'] + audit['later_records_excluded'] != audit['stored_after']:
             raise RuntimeError('report count does not match database')
         store.ping()
         # An archive can contain held dates. A single delivery requires all its stations.

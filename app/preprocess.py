@@ -25,7 +25,7 @@ def columns(headers, metrics=METRICS, mapping=SOURCE_COLUMNS):
     return selected
 
 
-def records(path, expected_date=None, metrics=METRICS, mapping=SOURCE_COLUMNS):
+def records(path, expected_date=None, metrics=METRICS, mapping=SOURCE_COLUMNS, stations=None):
     """Yield the source line, selected fields, typed reading and any rejection reason."""
     with Path(path).open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream, strict=True)
@@ -36,6 +36,8 @@ def records(path, expected_date=None, metrics=METRICS, mapping=SOURCE_COLUMNS):
                 if None in raw:
                     raise ValueError('unexpected extra CSV cell')
                 doc = parse_row(row, metrics, expected_date)
+                if stations is not None and doc['device'] not in stations:
+                    raise ValueError('unregistered station')
             except ValueError as exc:
                 yield reader.line_num, row, None, str(exc)
             else:

@@ -7,6 +7,7 @@ from itertools import groupby
 from statistics import fmean
 
 from . import quality, temperature
+from .coverage import delivery_holds
 from .validation import EPOCH
 
 
@@ -62,6 +63,8 @@ def station_summary(device, docs, metrics, readings, flags):
 
 
 def generate_reports(store, folder, delivery, metrics):
+    target = delivery.expected_date
+    later_records = 0
     supplied = delivery.summarize()
     summary, sampling = {}, []
     n_flags = 0
@@ -70,7 +73,16 @@ def generate_reports(store, folder, delivery, metrics):
     with writer(folder / 'readings.csv', fields) as readings, writer(folder / 'quality_flags.csv', flag_fields) as flags:
         # MongoStore returns device/time order. Process one station at a time.
         for device, group in groupby(store.readings(), key=lambda d: d['device']):
-            daily, rates, count = station_summary(device, list(group), metrics, readings, flags)
+            # A replay must not use later readings to compute quality thresholds.
+            docs = []
+            for doc in group:
+                if target and doc['timestamp'].date() > target:
+                    later_records += 1
+                else:
+                    docs.append(doc)
+            if not docs:
+                continue
+            daily, rates, count = station_summary(device, docs, metrics, readings, flags)
             sampling.append(rates)
             summary.update({(device, day): row for day, row in daily.items()})
             n_flags += count
@@ -84,14 +96,9 @@ def generate_reports(store, folder, delivery, metrics):
     decisions = temperature.review(summary, supplied, delivery.expected_date)
     with writer(folder / 'temperature_review.csv', temperature.COLUMNS) as table:
         table.writerows(decisions)
-    holds = [{k: row[k] for k in ('device', 'date_utc', 'decision')}
-             for row in decisions if row['decision'].startswith('hold')]
-    input_dates = {day for _, day in supplied}
-    target = delivery.expected_date
-    if target is None and len(input_dates) == 1:
-        target = next(iter(input_dates))
-    held = any(r['date_utc'] == str(target) for r in holds)
+    holds, held = delivery_holds(decisions, supplied, target)
     return dict(reported_records=sum(r['records'] for r in summary.values()),
-                device_days=len(summary), devices=len(sampling), quality_flags=n_flags,
+                later_records_excluded=later_records, device_days=len(summary),
+                devices=len(sampling), quality_flags=n_flags,
                 holds=holds, delivery_held=held,
                 review_candidates=sum(row['decision'] == 'review readings' for row in decisions))
