@@ -1,0 +1,43 @@
+{
+  "run_id": "20261222T003255-6adb5fd2",
+  "source": "data/test_validation.csv",
+  "started_at": "2026-12-22T00:32:55.478917+00:00",
+  "status": "completed",
+  "expected_date": null,
+  "fields": [
+    "device",
+    "ts",
+    "temp"
+  ],
+  "rejection_reasons": {
+    "unregistered station": 7,
+    "invalid temp": 1
+  },
+  "source_rows": 8,
+  "inserted": 0,
+  "duplicates": 0,
+  "rejected": 8,
+  "conflicts": 0,
+  "completed_batches": 1,
+  "failed_batch": null,
+  "pending_rows": 0,
+  "database_connected": true,
+  "database_status_at_end": "reachable",
+  "reports_ready": false,
+  "write_outcome_uncertain": false,
+  "holds": [],
+  "source_sha256": "5601a3c79580f28f2402e1ec7e451a04a2c3e949061515ae69b500d2666d7ffc",
+  "source_total": 8,
+  "stored_before": 0,
+  "stored_after": 0,
+  "reconciled": true,
+  "reported_records": 0,
+  "later_records_excluded": 0,
+  "device_days": 0,
+  "devices": 0,
+  "quality_flags": 0,
+  "delivery_held": false,
+  "review_candidates": 0,
+  "unread_rows": 0,
+  "finished_at": "2026-12-22T00:32:55.515691+00:00"
+}
