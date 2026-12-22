@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.config import CSV_PATH, STATIONS
 from app.importer import run_import
-from app.validation import parse_time
+from app.preprocess import parse_time
 from tests.support import MemoryStore
 
 

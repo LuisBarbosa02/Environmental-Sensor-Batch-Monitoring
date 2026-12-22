@@ -8,7 +8,7 @@ from statistics import fmean
 
 from . import quality, temperature
 from .coverage import delivery_holds
-from .validation import EPOCH
+from .preprocess import EPOCH
 
 
 @contextmanager

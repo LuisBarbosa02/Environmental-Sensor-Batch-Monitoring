@@ -32,9 +32,9 @@ def load_batches(store, rows, folder, audit, batch_size, fail_after, delivery):
 
 
 def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
-               expected_date=None, metrics=METRICS):
+               expected_date=None):
     path = Path(path)
-    audit, folder = audit_log.start(output, path, metrics, expected_date)
+    audit, folder = audit_log.start(output, path, METRICS, expected_date)
     try:
         if not 1 <= batch_size <= 1000:
             raise ValueError('batch size must be between 1 and 1000')
@@ -45,13 +45,13 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
         audit.update(database_connected=True, stored_before=store.count())
         audit_log.save(folder, audit)
         delivery = Delivery(expected_date)
-        rows = records(path, expected_date, metrics, stations=STATIONS)
+        rows = records(path, expected_date, stations=STATIONS)
         try:
             load_batches(store, rows, folder, audit, batch_size, fail_after_batches, delivery)
         finally:
             rows.close()
         audit_log.reconcile(audit, store.count())
-        audit.update(generate_reports(store, folder, delivery, metrics))
+        audit.update(generate_reports(store, folder, delivery, METRICS))
         if audit['reported_records'] + audit['later_records_excluded'] != audit['stored_after']:
             raise RuntimeError('report count does not match database')
         store.ping()

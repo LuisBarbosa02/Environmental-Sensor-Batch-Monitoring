@@ -1,8 +1,6 @@
 """Flag unusual measurements and sampling intervals without deleting valid observations."""
 from statistics import median, quantiles
 
-from .config import BOOLEAN_FIELDS
-
 
 SAMPLING_FIELDS = ('device', 'records', 'observed_median_interval_s',
                    'suspected_gap_threshold_s', 'dense_threshold_s')
@@ -20,8 +18,6 @@ def sampling(device, readings):
 def limits_for(readings, metrics):
     limits = {}
     for field in metrics:
-        if field in BOOLEAN_FIELDS:
-            continue
         values = [d['measurements'][field] for d in readings if field in d['measurements']]
         if len(values) >= 4:
             q1, _, q3 = quantiles(values, n=4, method='inclusive')

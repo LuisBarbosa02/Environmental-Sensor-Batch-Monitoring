@@ -5,7 +5,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from app.config import STATIONS, selected_metrics
+from app.config import STATIONS
 from app.importer import run_import
 from app.preprocess import prepare, records
 from tests.support import MemoryStore
@@ -24,7 +24,7 @@ class PreprocessingTests(unittest.TestCase):
                     '1594512000,A,20,invalid\n1594598400,A,22,84\n')
         self.source.write_text(original)
         self.assertEqual(prepare(self.source, self.result, date(2020, 7, 12)), (1, 1))
-        self.assertEqual(self.result.read_text(), 'device,ts,temp\nA,1594512000,20\n')
+        self.assertEqual(self.result.read_text(), 'device,ts,temp\na,1594512000,20.0\n')
         self.assertEqual(self.source.read_text(), original)
         with self.assertRaises(ValueError):
             prepare(self.source, self.source)
@@ -38,25 +38,24 @@ class PreprocessingTests(unittest.TestCase):
             self.assertEqual(self.result.read_text(), 'previous')
 
     def test_renamed_columns(self):
-        self.source.write_text('id,time,air\nA,1594512000,21.5\n')
+        self.source.write_text('id,time,air\n A ,1594512000.1234564,21.50\n')
         mapping = {'device': 'id', 'temp': 'air', 'ts': 'time'}
         result = list(records(self.source, mapping=mapping))
         self.assertEqual(result[0][2]['measurements'], {'temp': 21.5})
         prepare(self.source, self.result, mapping=mapping)
-        self.assertEqual(list(records(self.result, mapping=mapping)), result)
+        self.assertEqual(list(records(self.result, mapping=mapping))[0][2], result[0][2])
+        self.assertEqual(self.result.read_text(), 'device,ts,temp\na,1594512000.123456,21.5\n')
 
-    def test_enabled_fields_reach_storage_and_reports(self):
+    def test_only_selected_fields_reach_storage_and_reports(self):
         self.source.write_text(f'device,ts,temp,humidity,light,co\n{STATIONS[0]},1594512000,21.5,71,True,bad\n')
         store = MemoryStore()
-        metrics = selected_metrics('humidity, light')
-        audit, folder = run_import(store, self.source, self.root, metrics=metrics)
+        audit, folder = run_import(store, self.source, self.root)
         self.assertEqual(audit['inserted'], 1)
-        self.assertEqual(next(store.readings())['measurements'], {'temp': 21.5, 'humidity': 71, 'light': True})
+        self.assertEqual(audit['fields'], ['device', 'ts', 'temp'])
+        self.assertEqual(next(store.readings())['measurements'], {'temp': 21.5})
         with (folder / 'readings.csv').open() as stream:
             header = next(csv.reader(stream))
-        self.assertEqual(header, ['device', 'timestamp_utc', 'temp', 'humidity', 'light', 'needs_review'])
-        with self.assertRaises(ValueError):
-            selected_metrics('unknown')
+        self.assertEqual(header, ['device', 'timestamp_utc', 'temp', 'needs_review'])
 
     def test_invalid_headers_or_no_rows(self):
         for data in ('device,ts,temp,temp\nA,1594512000,22,23\n', 'ts,temp\n1,20\n', 'ts,temp,device\n'):

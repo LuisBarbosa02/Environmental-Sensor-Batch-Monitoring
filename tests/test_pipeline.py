@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from datetime import timezone
 from unittest.mock import patch
-from app.validation import parse_row, key
+from app.preprocess import parse_row
+from app.validation import key, validate_reading
 from app.importer import run_import
 from tests.support import MemoryStore, row
 
@@ -19,14 +20,26 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(d['timestamp_us'], 1594512000123456)
         self.assertEqual(d['timestamp'].tzinfo, timezone.utc)
         self.assertEqual(d["measurements"], {"temp": 22.0})
-        self.assertIs(parse_row(row(), ("temp", "light"))["measurements"]["light"], False)
+        self.assertEqual(parse_row(row(temp='0'))['measurements']['temp'], 0.0)
+        self.assertEqual(parse_row(row(temp='-273.15'))['measurements']['temp'], -273.15)
 
     def test_invalid_records(self):
-        for changed in [dict(ts='bad'), dict(ts='NaN'), dict(ts='0'), dict(ts='1694512000'), dict(humidity='101'),
-                        dict(temp='-300'), dict(co='-1'), dict(smoke='inf'),
-                        dict(light='perhaps'), dict(device=''), dict(lpg='')]:
+        for changed in [dict(ts='bad'), dict(ts='NaN'), dict(ts='0'), dict(ts='1694512000'),
+                        dict(ts=None), dict(temp=''), dict(temp='-273.16'), dict(temp='inf'),
+                        dict(temp='NaN'), dict(temp='bad'), dict(device='  '), dict(device='a' * 129)]:
             with self.subTest(changed=changed), self.assertRaises(ValueError):
-                parse_row(row() | changed, ("temp", "humidity", "co", "smoke", "lpg", "light", "motion"))
+                parse_row(row() | changed)
+
+    def test_normalization_preserves_input_and_validation_preserves_reading(self):
+        raw = row(device='  AbC  ', temp='21.50')
+        before = raw.copy()
+        doc = parse_row(raw, stations=('abc',))
+        self.assertEqual(raw, before)
+        self.assertEqual(doc['device'], 'abc')
+        self.assertEqual(doc['measurements'], {'temp': 21.5})
+        snapshot = dict(doc, measurements=doc['measurements'].copy())
+        validate_reading(doc, stations=('abc',))
+        self.assertEqual(doc, snapshot)
 
     def test_different_devices_and_microseconds(self):
         self.assertNotEqual(key(parse_row(row())), key(parse_row(row(device='station-2'))))

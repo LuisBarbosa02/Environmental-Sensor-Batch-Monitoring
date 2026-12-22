@@ -14,7 +14,7 @@ DB = "temperature_monitoring"
 ENV = dict(os.environ, COMPOSE_PROJECT_NAME=PROJECT, MONGO_DATABASE=DB,
            HOST_UID=str(getattr(os, "getuid", lambda: 0)()),
            HOST_GID=str(getattr(os, "getgid", lambda: 0)()),
-           EXTRA_METRICS="", SOURCE_START_DATE="2020-07-12",
+           SOURCE_START_DATE="2020-07-12",
            SOURCE_END_DATE="2020-07-21", REFERENCE_START="2020-07-13")
 
 
