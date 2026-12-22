@@ -13,13 +13,12 @@ services:
     user: "${HOST_UID:-0}:${HOST_GID:-0}"
     environment:
       MONGO_URI: mongodb://mongo:27017
-      MONGO_DATABASE: "${MONGO_DATABASE:-temperature_monitoring}"
-      REFERENCE_START: "${REFERENCE_START:-2020-07-13}"
       CSV_PATH: /app/data/iot_telemetry_data.csv
       REPORT_DIR: /app/reports
       BATCH_SIZE: "1000"
       DOWNLOAD_DATA_IF_MISSING: "1"
     volumes:
+      - ./app/config.py:/app/app/config.py:ro
       - ./data:/app/data
       - ./reports:/app/reports
     depends_on:

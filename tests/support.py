@@ -16,9 +16,9 @@ class MemoryStore:
 
     def correct(self, changes):
         for doc, old in changes:
-            if self.docs[key(doc)]['measurements']['temp'] != old:
+            if self.docs[key(doc)]['measurements'] != old:
                 raise RuntimeError('unexpected old value')
-            self.docs[key(doc)] = doc
+            self.docs[key(doc)]['measurements'].update(doc['measurements'])
         return len(changes)
 
     def ping(self):

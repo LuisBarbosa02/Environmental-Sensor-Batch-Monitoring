@@ -11,10 +11,9 @@ ROOT = Path(__file__).resolve().parent
 PROJECT = "sensorcheck-" + uuid.uuid4().hex[:12]
 OUT = Path("reports") / PROJECT
 DB = "temperature_monitoring"
-ENV = dict(os.environ, COMPOSE_PROJECT_NAME=PROJECT, MONGO_DATABASE=DB,
+ENV = dict(os.environ, COMPOSE_PROJECT_NAME=PROJECT,
            HOST_UID=str(getattr(os, "getuid", lambda: 0)()),
-           HOST_GID=str(getattr(os, "getgid", lambda: 0)()),
-           REFERENCE_START="2020-07-13")
+           HOST_GID=str(getattr(os, "getgid", lambda: 0)()))
 
 
 def check(condition, message):
@@ -23,6 +22,9 @@ def check(condition, message):
 
 
 def compose(*args, expected=0):
+    if args[0] == "run":
+        # Keep the sample tests reproducible after changing the study dates.
+        args = ("run", "-e", "REFERENCE_START=2020-07-13", "-e", "REFERENCE_END=2020-07-15", *args[1:])
     command = ["docker", "compose", "-f", "docker-compose.yml", "-p", PROJECT, *args]
     result = subprocess.run(command, cwd=ROOT, env=ENV)
     check(result.returncode == expected,
@@ -33,9 +35,8 @@ def run_case(name, *args, database=DB, exit_code=0, **counts):
     """Use a separate report directory and verify both the exit code and the audit."""
     print(f"\n{name} (expected exit {exit_code})", flush=True)
     directory = OUT / name
-    command = ["python", "-m", "app.main", *args] if args else []
-    compose("run", "--rm", "-T", "--no-deps", "-e", f"MONGO_DATABASE={database}",
-            "-e", f"REPORT_DIR={directory.as_posix()}", "importer", *command, expected=exit_code)
+    command = ["python", "-m", "app.main", "--database", database, "--output", directory.as_posix(), *args]
+    compose("run", "--rm", "-T", "--no-deps", "importer", *command, expected=exit_code)
     base = ROOT / directory
     pointer = json.loads((base / "latest_run.json").read_text(encoding="utf-8"))
     folder = base / pointer["run_id"]

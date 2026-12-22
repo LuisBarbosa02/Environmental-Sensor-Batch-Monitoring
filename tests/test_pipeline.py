@@ -11,6 +11,8 @@ from unittest.mock import patch
 from app.preprocess import parse_row
 from app.validation import key, validate_reading
 from app.importer import run_import
+from app.main import main
+from app.config import DATABASE, MONGO_URI, REPORT_DIR
 from tests.support import MemoryStore, row
 
 
@@ -44,6 +46,19 @@ class ValidationTests(unittest.TestCase):
     def test_different_devices_and_microseconds(self):
         self.assertNotEqual(key(parse_row(row())), key(parse_row(row(device='station-2'))))
         self.assertNotEqual(key(parse_row(row())), key(parse_row(row('1594512000.123457'))))
+
+
+class DatabaseSelectionTests(unittest.TestCase):
+    def test_default_and_separate_experiment(self):
+        for args, name, folder in [([], DATABASE, REPORT_DIR),
+                                   (['--database', 'experiment'], 'experiment', REPORT_DIR / 'experiment')]:
+            with patch('sys.argv', ['app.main', *args]), patch('app.main.MongoStore') as store, \
+                    patch('app.main.run_import') as run, patch('builtins.print'):
+                run.return_value = ({'status': 'completed', 'inserted': 0, 'duplicates': 0, 'rejected': 0,
+                                     'reports_ready': True, 'holds': [], 'review_candidates': 0}, folder)
+                self.assertEqual(main(), 0)
+                store.assert_called_once_with(MONGO_URI, name)
+                self.assertEqual(run.call_args.args[2], folder)
 
 
 class PipelineTests(unittest.TestCase):

@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
-from app.config import STATIONS
+from app.config import STATIONS, reference_dates
 from app.importer import run_import
 from tests.support import MemoryStore
 
@@ -191,3 +192,28 @@ class DailyWorkflow(unittest.TestCase):
             self.assertTrue(audit['reports_ready'])
             self.assertLessEqual(len(self.decisions), 18)
         self.assertEqual(self.decisions[STATIONS[0], '2035-01-01']['consecutive_days'], '1')
+
+    def test_four_day_reference_keeps_three_day_review(self):
+        period = reference_dates(date(2020, 7, 13), date(2020, 7, 16))
+        self.assertEqual(len(period), 4)
+        with patch('app.temperature.REFERENCE', period), patch('app.correction.REFERENCE', period):
+            self.send(samples(16, 24), 16)
+            self.assertEqual(self.decision(16)['decision'], 'reference')
+            self.assertEqual(float(self.decision(16)['reference_c']), 21)
+            for day in (17, 18, 19):
+                self.send(samples(day, 22), day)
+            self.assertEqual(self.decision(19)['decision'], 'review readings')
+        with self.assertRaises(ValueError):
+            reference_dates(period[-1], period[0])
+
+    def test_wrong_date_retry_and_identity_protection(self):
+        self.assertEqual(self.send(samples(15), 16)['inserted'], 0)
+        data = samples(16, 21)
+        self.assertTrue(self.send(data, 16)['reports_ready'])
+        device, stamp, value = data[0]
+        for new_id, new_time in [(device, stamp + 1), (STATIONS[1], stamp + 1)]:
+            changed = [(new_id, new_time, value)] + data[1:]
+            result = self.send(changed, 16, corrected=True)
+            self.assertIn('omits a stored reading', result['error'])
+            self.assertNotIn((new_id, new_time * 1_000_000), self.store.docs)
+            self.assertIn((device, stamp * 1_000_000), self.store.docs)

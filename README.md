@@ -36,7 +36,9 @@ An empty database should receive **405,171 readings**, with 13 duplicates and ze
 
 ## IT operator
 
-Any valid Unix timestamp is accepted. For a separate experiment, set `MONGO_DATABASE` and `REFERENCE_START` in the project’s `.env` file before importing your own data. For example, `MONGO_DATABASE=experiment_2026` and `REFERENCE_START=2026-07-13` on separate lines use 13–15 July 2026 as the reference. Import those three complete days before assessing later dates. The three configured station IDs still apply.
+Set `REFERENCE_START` and `REFERENCE_END` in [config.py](app/config.py) once per study. Both dates count. Compose reads the file on each run. Import the full reference period before assessing later dates. The three-day review rule stays the same.
+
+The default database is `temperature_monitoring`. For a separate test, append `--database experiment` to each import, including the reference data and retries. Test reports go to `reports/experiment/`. No `.env` file is required.
 
 Each morning, import the previous day’s file using its expected UTC date. To simulate 19 July after setup, run both commands. For an incoming file, use only the second command with its path and date.
 
@@ -57,15 +59,15 @@ Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/im
 
 ### Correct a delivery
 
-For daily files, always supply `--expected-date`. MongoDB records each UTC date as `hold` until the import and checks succeed. A held day breaks the three-day count and cannot serve as a reference. Archive imports without this option preserve existing holds.
+Use `--expected-date` for the scheduled UTC day. A file containing only the wrong day would otherwise pass the date check. Failed deliveries stay on hold and cannot contribute to the reference or three-day count. Omit the option for multi-day archives.
 
-Ordinary retries fill gaps and preserve stored values. If the provider confirms a different temperature, keep the original CSV and use the full corrected file for that day.
+Retry normally for missing or rejected rows, including wrong dates. To replace a stored measurement, keep the original CSV and use the provider’s complete, confirmed file for that day.
 
 ```bash
-docker compose run --rm importer python -m app.main --csv data/readings_2026-07-16_corrected.csv --expected-date 2026-07-16 --corrected
+docker compose run --rm importer python -m app.main --csv data/2020-07-19_corrected.csv --expected-date 2020-07-19 --corrected
 ```
 
-The file must cover every station and hour, include all previously stored readings for that day and contain no conflicting values. Only temperatures can be replaced. Check `corrected`, `error` and `reports_ready` in the audit. If interrupted, repeat the same correction. To refresh later reports, rerun the latest daily file.
+The file must cover every station and hour and include every stored device and timestamp pair for that day. Corrections update validated measurements only. An incorrect but plausible temperature can pass validation, so confirm it with the provider. Check `corrected`, `error` and `reports_ready` in the audit. Retry an interrupted correction with the same command.
 
 ## Environmental analyst
 
@@ -76,7 +78,7 @@ On 19 July, station `00:0f:00:70:91:0a` triggered a review at just **0.023 °C a
 
 ## Tests and shutdown
 
-Run all checks with `python run_tests.py` or use the individual commands below.
+Run `python run_tests.py` for the July 2020 sample. The individual commands below assume the original reference dates.
 
 ```bash
 docker compose run --rm --no-deps importer python -m unittest tests.test_pipeline tests.test_preprocess tests.test_daily -v

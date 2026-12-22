@@ -1,4 +1,4 @@
-"""Check the provider's entire replacement day before changing stored temperatures."""
+"""Check the provider's entire replacement day before changing stored measurements."""
 from collections import Counter
 from statistics import median
 
@@ -10,15 +10,15 @@ from .validation import key
 def checked_correction(store, rows, day):
     # Keep the checked rows so a later change to the CSV cannot affect this import.
     checked = []
-    temperatures = {}
+    measurements = {}
     delivery = Delivery(day)
     for record in rows:
         line, _, doc, error = record
         if error:
             raise ValueError(f'correction line {line}: {error}')
-        value = doc['measurements']['temp']
-        if temperatures.setdefault(key(doc), value) != value:
-            raise ValueError(f'correction line {line}: conflicting temperatures in the same file')
+        value = doc['measurements']
+        if measurements.setdefault(key(doc), value) != value:
+            raise ValueError(f'correction line {line}: conflicting measurements in the same file')
         delivery.add(doc)
         checked.append(record)
 
@@ -26,7 +26,7 @@ def checked_correction(store, rows, day):
     counts = Counter()
     for doc in store.readings():
         stored_day = doc['timestamp'].date()
-        if stored_day == day and key(doc) not in temperatures:
+        if stored_day == day and key(doc) not in measurements:
             raise ValueError('correction omits a stored reading for this day')
         if stored_day in REFERENCE:
             counts[doc['device'], stored_day] += 1

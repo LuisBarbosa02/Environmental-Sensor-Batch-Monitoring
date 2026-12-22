@@ -57,13 +57,14 @@ class MongoStore:
         return self.collection.count_documents({})
 
     def correct(self, changes):
-        """Change only temperatures that still match the value read by this batch."""
+        """Update the validated fields only if the stored measurements are unchanged."""
         from pymongo import UpdateOne
         if not changes:
             return 0
         ops = [UpdateOne({'device': doc['device'], 'timestamp_us': doc['timestamp_us'],
-                          'measurements.temp': old},
-                         {'$set': {'measurements.temp': doc['measurements']['temp']}})
+                          'measurements': old},
+                         {'$set': {f'measurements.{field}': value
+                                   for field, value in doc['measurements'].items()}})
                for doc, old in changes]
         return self.collection.bulk_write(ops, ordered=True).modified_count
 

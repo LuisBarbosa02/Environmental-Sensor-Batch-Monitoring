@@ -1,4 +1,4 @@
-"""Insert one batch. Only a checked correction may replace stored temperatures."""
+"""Insert one batch. Only a checked correction may replace stored measurements."""
 import json
 from .validation import key
 
@@ -15,10 +15,11 @@ def write_batch(store, rows, rejects, audit, delivery):
             if identity not in existing:
                 new.append(doc)
                 existing[identity] = doc
-            elif existing[identity]['measurements'] == doc['measurements']:
+            elif all(existing[identity]['measurements'].get(field) == value
+                     for field, value in doc['measurements'].items()):
                 duplicates += 1
             elif audit['correction_mode']:
-                changes.append((doc, existing[identity]['measurements']['temp']))
+                changes.append((doc, existing[identity]['measurements']))
                 existing[identity] = doc
             else:
                 conflicts += 1
@@ -38,7 +39,7 @@ def write_batch(store, rows, rejects, audit, delivery):
     if changes:
         corrected = store.correct(changes)
         if corrected != len(changes):
-            raise RuntimeError('temperature changed during correction, check the delivery and retry')
+            raise RuntimeError('measurements changed during correction, check the delivery and retry')
         audit['corrected'] += corrected
     audit['write_outcome_uncertain'] = False
     audit['inserted'] += inserted
