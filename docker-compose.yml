@@ -19,8 +19,6 @@ services:
       REPORT_DIR: /app/reports
       BATCH_SIZE: "1000"
       DOWNLOAD_DATA_IF_MISSING: "1"
-      SOURCE_START_DATE: "${SOURCE_START_DATE:-2020-07-12}"
-      SOURCE_END_DATE: "${SOURCE_END_DATE:-2020-07-21}"
     volumes:
       - ./data:/app/data
       - ./reports:/app/reports

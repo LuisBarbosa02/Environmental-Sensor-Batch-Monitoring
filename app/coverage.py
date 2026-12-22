@@ -1,6 +1,6 @@
 """Check delivered station coverage independently of any data already stored."""
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 
 from .config import COUNT_TOLERANCE
 
@@ -22,11 +22,6 @@ class Delivery:
                            'missing_hours_utc': sorted(set(range(24)) - hours)}
         self.timestamps.clear()
         return result
-
-
-def dates_between(start, end):
-    for offset in range((end - start).days + 1):
-        yield start + timedelta(days=offset)
 
 
 def problems(row, typical=None):

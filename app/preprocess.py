@@ -17,7 +17,7 @@ COLUMN_NAMES = {}  # Standard field name to source CSV header.
 def parse_time(value):
     try:
         seconds = Decimal(value)
-        if not seconds.is_finite() or seconds.copy_abs() > 253402300799:
+        if not seconds.is_finite() or seconds.copy_abs() >= 253402300800:
             raise ValueError('invalid timestamp')
         us = int((seconds * 1_000_000).to_integral_value(rounding=ROUND_HALF_EVEN))
         stamp = EPOCH + timedelta(microseconds=us)

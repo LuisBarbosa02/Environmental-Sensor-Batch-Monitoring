@@ -2,7 +2,7 @@
 from statistics import fmean, median
 
 from .config import REFERENCE, REVIEW_DAYS, STATIONS
-from .coverage import dates_between, problems
+from .coverage import problems
 
 COLUMNS = ('device', 'date_utc', 'records', 'hours_covered', 'reference_count',
            'mean_c', 'reference_c', 'difference_c', 'consecutive_days', 'decision')
@@ -19,19 +19,29 @@ def reference(rows):
     return count, fmean(row['temp_mean'] for row in days)
 
 
-def assess_station(device, rows, dates, supplied, delivery_dates):
-    typical, baseline = reference(rows)
+def assess_station(device, rows, dates, supplied, delivery_dates, held_dates):
+    typical, baseline = reference({day: row for day, row in rows.items() if day not in held_dates})
+    previous = None
     streak = 0
     for day in dates:
+        if previous is not None and (day - previous).days != 1:
+            streak = 0
+        previous = day
         row = rows.get(day)
         temp = row['temp_mean'] if row and row['temp_count'] else None
         errors = problems(row, typical)
+        if day in held_dates:
+            errors.append('unresolved delivery')
+            temp = None
         if row and row['temp_count'] != row['records']:
             errors.append('missing temperature')
         if day in delivery_dates:
-            for reason in problems(supplied.get((device, day)), typical):
+            incoming = supplied.get((device, day))
+            for reason in problems(incoming, typical):
                 if reason not in errors:
                     errors.append('delivery ' + reason)
+            if row and incoming and incoming['records'] < row['records'] and not errors:
+                errors.append('delivery omits stored readings')
         delta = None
         if errors:
             decision = 'hold - ' + ', '.join(errors)
@@ -56,21 +66,16 @@ def assess_station(device, rows, dates, supplied, delivery_dates):
                    consecutive_days=streak, decision=decision)
 
 
-def review(summary, supplied, expected):
+def review(summary, supplied, expected, held_dates):
     """Use the roster to detect an entirely absent station, including on a retry."""
     delivery_dates = {d for _, d in supplied}
     if expected:
         delivery_dates = {expected}
-    elif delivery_dates:
-        delivery_dates = set(dates_between(min(delivery_dates), max(delivery_dates)))
-    available = {d for _, d in summary} | delivery_dates
-    if not available:
-        return []
-    end = expected or max(available)
-    start = min(min(available), REFERENCE[0], end)
-    dates = list(dates_between(start, end))
+    # Only visit observed or explicitly tracked dates, even for archives years apart.
+    dates = sorted({d for _, d in summary} | delivery_dates |
+                   {day for day in held_dates if expected is None or day <= expected})
     reports = []
     for device in STATIONS:
         days = {d: summary[device, d] for d in dates if (device, d) in summary}
-        reports.extend(assess_station(device, days, dates, supplied, delivery_dates))
+        reports.extend(assess_station(device, days, dates, supplied, delivery_dates, held_dates))
     return reports

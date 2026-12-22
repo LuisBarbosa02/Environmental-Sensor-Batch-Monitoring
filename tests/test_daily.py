@@ -23,13 +23,16 @@ class DailyWorkflow(unittest.TestCase):
         self.store = MemoryStore()
         self.send(samples(13, 19, 92) + samples(14, 20) + samples(15, 21, 109))
 
-    def send(self, data, day=None):
+    def send(self, data, day=None, **options):
         path = self.root / 'delivery.csv'
         with path.open('w', newline='') as stream:
             table = csv.writer(stream)
             table.writerow(['device', 'ts', 'temp'])
             table.writerows(data)
-        audit, folder = run_import(self.store, path, self.root, expected_date=date(2020, 7, day) if day else None)
+        expected = date(2020, 7, day) if isinstance(day, int) else day
+        audit, folder = run_import(self.store, path, self.root, expected_date=expected, **options)
+        if audit['status'] == 'failed':
+            return audit
         with (folder / 'temperature_review.csv').open() as stream:
             self.decisions = {(r['device'], r['date_utc']): r for r in csv.DictReader(stream)}
         return audit
@@ -65,7 +68,8 @@ class DailyWorkflow(unittest.TestCase):
         self.assertEqual(audit['inserted'], 0)
         audit, _ = run_import(self.store, self.root / 'delivery.csv', self.root,
                               expected_date=date(2024, 7, 16))
-        self.assertEqual(audit['status'], 'failed')
+        self.assertEqual(audit['status'], 'completed')
+        self.assertEqual(audit['rejection_reasons'], {'wrong UTC date for this delivery': 300})
         self.assertFalse(audit['reports_ready'])
 
     def test_missing_hour_with_acceptable_count(self):
@@ -124,3 +128,66 @@ class DailyWorkflow(unittest.TestCase):
         self.store = MemoryStore()
         self.send(samples(13) + samples(14) + samples(16, 25))
         self.assertEqual(self.decision(16)['decision'], 'hold - incomplete reference')
+
+    def test_failed_day_breaks_streak_until_confirmed_correction(self):
+        data = samples(16, 21)
+        changed = (*data[0][:2], 28)
+        replacement = [changed] + data[1:]
+        bad = self.send(data + [changed], 16)
+        self.assertEqual((bad['conflicts'], bad['reports_ready']), (1, False))
+        self.assertFalse(self.send(replacement, 16)['reports_ready'])
+        self.assertFalse(self.send(data[1:], 16)['reports_ready'])
+        self.send(samples(17, 21), 17)
+        self.send(samples(18, 21), 18)
+        self.assertIn('unresolved delivery', self.decision(16)['decision'])
+        self.assertEqual(self.decision(18)['consecutive_days'], '2')
+        self.assertEqual(self.decision(18)['decision'], 'monitor')
+        fixed = self.send(replacement + [changed], 16, corrected=True, batch_size=25)
+        self.assertEqual((fixed['corrected'], fixed['duplicates'], fixed['inserted']), (1, 300, 0))
+        self.assertTrue(fixed['reconciled'] and fixed['reports_ready'])
+        self.assertEqual(self.store.statuses[date(2020, 7, 16)], 'approved')
+        self.assertEqual(self.send(replacement, 16, corrected=True)['corrected'], 0)
+        self.send(samples(18, 21), 18)
+        self.assertEqual(self.decision(18)['decision'], 'review readings')
+
+    def test_bad_correction_never_overwrites_readings(self):
+        data = samples(16)
+        self.send(data, 16)
+        replacement = [(*data[0][:2], 28)] + data[1:]
+        for invalid in [replacement[:-1], replacement + [data[0]], replacement + [('bad', 0, 0)],
+                        replacement + [(STATIONS[0], data[0][1], 'nan')], samples(17)]:
+            audit = self.send(invalid, 16, corrected=True, batch_size=1)
+            self.assertEqual(audit['status'], 'failed')
+            self.assertFalse(audit['reports_ready'])
+            self.assertEqual(self.store.docs[STATIONS[0], data[0][1] * 1_000_000]['measurements']['temp'], 20)
+        self.assertIn(date(2020, 7, 16), self.store.held_dates())
+        self.assertEqual(self.send(replacement, corrected=True)['status'], 'failed')
+
+    def test_held_reference_day_disables_comparison(self):
+        bad = samples(13, 19, 92)
+        self.send(bad + [(*bad[0][:2], 22)], 13)
+        self.send(samples(16, 25), 16)
+        self.assertEqual(self.decision(16)['decision'], 'hold - incomplete reference')
+        self.assertEqual(self.decision(16)['reference_c'], '')
+        self.assertTrue(self.send(bad, 13)['reports_ready'])
+        self.assertTrue(self.send(samples(16, 25), 16)['reports_ready'])
+
+    def test_interrupted_correction_can_resume(self):
+        self.send(samples(16), 16)
+        failed = self.send(samples(16, 25), 16, corrected=True, fail_after_batches=1, batch_size=100)
+        self.assertEqual(failed['status'], 'failed')
+        self.assertIn(date(2020, 7, 16), self.store.held_dates())
+        self.send(samples(17, 24), 17)
+        self.assertEqual(self.decision(17)['consecutive_days'], '1')
+        fixed = self.send(samples(16, 25), 16, corrected=True)
+        self.assertEqual((fixed['corrected'], fixed['duplicates'], fixed['reports_ready']), (200, 100, True))
+
+    def test_other_years_and_gaps(self):
+        for day in [date(1968, 2, 29), date(2026, 8, 1), date(2035, 1, 1)]:
+            midnight = int(datetime.combine(day, datetime.min.time(), timezone.utc).timestamp())
+            data = [(d, midnight + i * 864, 21) for d in STATIONS for i in range(100)]
+            audit = self.send(data, day)
+            self.assertEqual((audit['inserted'], audit['rejected']), (300, 0))
+            self.assertTrue(audit['reports_ready'])
+            self.assertLessEqual(len(self.decisions), 18)
+        self.assertEqual(self.decisions[STATIONS[0], '2035-01-01']['consecutive_days'], '1')

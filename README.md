@@ -36,6 +36,8 @@ An empty database should receive **405,171 readings**, with 13 duplicates and ze
 
 ## IT operator
 
+Any valid Unix timestamp is accepted. For a separate experiment, set `MONGO_DATABASE` and `REFERENCE_START` in the project’s `.env` file before importing your own data. For example, `MONGO_DATABASE=experiment_2026` and `REFERENCE_START=2026-07-13` on separate lines use 13–15 July 2026 as the reference. Import those three complete days before assessing later dates. The three configured station IDs still apply.
+
 Each morning, import the previous day’s file using its expected UTC date. To simulate 19 July after setup, run both commands. For an incoming file, use only the second command with its path and date.
 
 ```bash
@@ -53,6 +55,18 @@ Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/im
 | 2 | Check `holds` and `rejected_rows.csv`. Request corrected data and retry. |
 | 1 | Check the error, database connection and disk space. Fix the problem and retry. |
 
+### Correct a delivery
+
+For daily files, always supply `--expected-date`. MongoDB records each UTC date as `hold` until the import and checks succeed. A held day breaks the three-day count and cannot serve as a reference. Archive imports without this option preserve existing holds.
+
+Ordinary retries fill gaps and preserve stored values. If the provider confirms a different temperature, keep the original CSV and use the full corrected file for that day.
+
+```bash
+docker compose run --rm importer python -m app.main --csv data/readings_2026-07-16_corrected.csv --expected-date 2026-07-16 --corrected
+```
+
+The file must cover every station and hour, include all previously stored readings for that day and contain no conflicting values. Only temperatures can be replaced. Check `corrected`, `error` and `reports_ready` in the audit. If interrupted, repeat the same correction. To refresh later reports, rerun the latest daily file.
+
 ## Environmental analyst
 
 1. Open `temperature_review.csv` in the approved run folder. Filter for `review readings`. This flags three consecutive valid days above the station’s average daily temperature for 13–15 July.
@@ -62,7 +76,7 @@ On 19 July, station `00:0f:00:70:91:0a` triggered a review at just **0.023 °C a
 
 ## Tests and shutdown
 
-Run the unit tests, the missing-station simulation and the MongoDB integration test.
+Run all checks with `python run_tests.py` or use the individual commands below.
 
 ```bash
 docker compose run --rm --no-deps importer python -m unittest tests.test_pipeline tests.test_preprocess tests.test_daily -v

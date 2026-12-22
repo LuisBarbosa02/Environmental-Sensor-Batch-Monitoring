@@ -1,8 +1,6 @@
 """Check the required CSV fields and the prepared reading without changing either."""
 import math
 
-from .config import END, START
-
 
 def validate_fields(row):
     for field in ('device', 'ts', 'temp'):
@@ -18,8 +16,6 @@ def validate_reading(doc, expected_date=None, stations=None):
         raise ValueError('unregistered station')
 
     day = doc['timestamp'].date()
-    if not START <= day < END:
-        raise ValueError('timestamp outside configured period')
     if expected_date is not None and day != expected_date:
         raise ValueError('wrong UTC date for this delivery')
 

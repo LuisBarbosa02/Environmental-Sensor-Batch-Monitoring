@@ -11,21 +11,27 @@ from .importer import run_import
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--csv', type=Path, default=CSV_PATH)
+    parser.add_argument('--csv', type=Path)
     parser.add_argument('--output', type=Path, default=REPORT_DIR)
     parser.add_argument('--batch-size', type=int, default=BATCH_SIZE)
     parser.add_argument('--expected-date', type=date.fromisoformat, help='Require one UTC date (YYYY-MM-DD)')
     parser.add_argument('--fail-after-batches', type=int, help='Controlled interruption for tests')
+    parser.add_argument('--corrected', action='store_true',
+                        help='Apply a complete, provider-confirmed replacement for one UTC day')
     args = parser.parse_args()
+    if args.corrected and (args.expected_date is None or args.csv is None):
+        parser.error('--corrected requires --csv and --expected-date')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s | %(levelname)s | %(message)s')
     store = MongoStore(MONGO_URI, DATABASE)
     try:
-        audit, folder = run_import(store, args.csv, args.output, args.batch_size,
-                                   args.fail_after_batches, args.expected_date)
+        audit, folder = run_import(store, args.csv or CSV_PATH, args.output, args.batch_size,
+                                   args.fail_after_batches, args.expected_date, corrected=args.corrected)
         print(f"{audit['status']}: {folder / 'import_audit.json'}")
         if audit['status'] != 'completed':
             return 1
         print(f"Inserted {audit['inserted']}, duplicates {audit['duplicates']}, rejected {audit['rejected']}.")
+        if args.corrected:
+            print(f"Corrected {audit['corrected']} stored temperatures.")
         if not audit['reports_ready']:
             print('Hold this delivery. Check holds and rejection_reasons in import_audit.json.')
             return 2

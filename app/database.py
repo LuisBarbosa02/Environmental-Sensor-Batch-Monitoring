@@ -1,6 +1,8 @@
 """
 MongoDB access through PyMongo.
 """
+from datetime import date
+
 from .validation import key
 
 
@@ -13,6 +15,16 @@ class MongoStore:
                                   tz_aware=True)
         self.collection = self.client[database].get_collection(
             'readings', write_concern=WriteConcern(w=1, j=True))
+
+        self.deliveries = self.client[database].get_collection(
+            'delivery_status', write_concern=self.collection.write_concern)
+
+    def set_status(self, day, status):
+        self.deliveries.update_one({'_id': day.isoformat()}, {'$set': {'status': status}}, upsert=True)
+
+    def held_dates(self):
+        return {date.fromisoformat(item['_id'])
+                for item in self.deliveries.find({'status': 'hold'}, {'_id': 1})}
 
     def ping(self):
         self.client.admin.command('ping')
@@ -43,6 +55,17 @@ class MongoStore:
 
     def count(self):
         return self.collection.count_documents({})
+
+    def correct(self, changes):
+        """Change only temperatures that still match the value read by this batch."""
+        from pymongo import UpdateOne
+        if not changes:
+            return 0
+        ops = [UpdateOne({'device': doc['device'], 'timestamp_us': doc['timestamp_us'],
+                          'measurements.temp': old},
+                         {'$set': {'measurements.temp': doc['measurements']['temp']}})
+               for doc, old in changes]
+        return self.collection.bulk_write(ops, ordered=True).modified_count
 
     def readings(self):
         return self.collection.find({}, {'_id': 0}).sort([('device', 1), ('timestamp_us', 1)])

@@ -24,7 +24,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(parse_row(row(temp='-273.15'))['measurements']['temp'], -273.15)
 
     def test_invalid_records(self):
-        for changed in [dict(ts='bad'), dict(ts='NaN'), dict(ts='0'), dict(ts='1694512000'),
+        for changed in [dict(ts='bad'), dict(ts='NaN'), dict(ts='Infinity'), dict(ts='1e900'),
                         dict(ts=None), dict(temp=''), dict(temp='-273.16'), dict(temp='inf'),
                         dict(temp='NaN'), dict(temp='bad'), dict(device='  '), dict(device='a' * 129)]:
             with self.subTest(changed=changed), self.assertRaises(ValueError):

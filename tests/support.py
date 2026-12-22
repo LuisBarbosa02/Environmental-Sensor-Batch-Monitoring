@@ -6,6 +6,21 @@ from app.validation import key
 class MemoryStore:
     def __init__(self):
         self.docs = {}
+        self.statuses = {}
+
+    def set_status(self, day, status):
+        self.statuses[day] = status
+
+    def held_dates(self):
+        return {day for day, status in self.statuses.items() if status == 'hold'}
+
+    def correct(self, changes):
+        for doc, old in changes:
+            if self.docs[key(doc)]['measurements']['temp'] != old:
+                raise RuntimeError('unexpected old value')
+            self.docs[key(doc)] = doc
+        return len(changes)
+
     def ping(self):
         pass
     def setup(self):

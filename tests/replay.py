@@ -60,7 +60,10 @@ class Replay(unittest.TestCase):
                     self.assertEqual(reviews[0]['date_utc'], '2020-07-19')
                     self.assertAlmostEqual(float(reviews[0]['difference_c']), 0.023, places=4)
                 if path == last:
-                    self.assertEqual(len(audit['holds']), 3)
+                    # The unresolved 19 July delivery remains held on 20 July.
+                    for day_name in ('2020-07-19', '2020-07-20'):
+                        self.assertEqual(sum(h['date_utc'] == day_name for h in audit['holds']), 3)
+                    self.assertEqual(audit['review_candidates'], 0)
 
 
 if __name__ == '__main__':

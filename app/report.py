@@ -19,9 +19,11 @@ def writer(path, fields):
         yield table
 
 
-def station_summary(device, docs, metrics, readings, flags):
-    rates = quality.sampling(device, docs)
-    limits = quality.limits_for(docs, metrics)
+def station_summary(device, docs, metrics, readings, flags, held_dates):
+    # Keep diagnostic rows visible, but exclude unresolved days from quality thresholds.
+    eligible = [d for d in docs if d['timestamp'].date() not in held_dates] if held_dates else docs
+    rates = quality.sampling(device, eligible)
+    limits = quality.limits_for(eligible, metrics)
     daily = {}
     previous = None
     n_flags = 0
@@ -62,7 +64,7 @@ def station_summary(device, docs, metrics, readings, flags):
     return daily, rates, n_flags
 
 
-def generate_reports(store, folder, delivery, metrics):
+def generate_reports(store, folder, delivery, metrics, held_dates):
     target = delivery.expected_date
     later_records = 0
     supplied = delivery.summarize()
@@ -82,7 +84,7 @@ def generate_reports(store, folder, delivery, metrics):
                     docs.append(doc)
             if not docs:
                 continue
-            daily, rates, count = station_summary(device, docs, metrics, readings, flags)
+            daily, rates, count = station_summary(device, docs, metrics, readings, flags, held_dates)
             sampling.append(rates)
             summary.update({(device, day): row for day, row in daily.items()})
             n_flags += count
@@ -93,7 +95,7 @@ def generate_reports(store, folder, delivery, metrics):
         table.writerows(summary.values())
     with writer(folder / 'sampling_summary.csv', quality.SAMPLING_FIELDS) as table:
         table.writerows(sampling)
-    decisions = temperature.review(summary, supplied, delivery.expected_date)
+    decisions = temperature.review(summary, supplied, delivery.expected_date, held_dates)
     with writer(folder / 'temperature_review.csv', temperature.COLUMNS) as table:
         table.writerows(decisions)
     holds, held = delivery_holds(decisions, supplied, target)
