@@ -7,7 +7,7 @@ from itertools import groupby
 from statistics import fmean
 
 from . import quality, temperature
-from .coverage import delivery_holds
+from .coverage import delivery_holds, missing_delivery_periods
 from .preprocess import EPOCH
 
 
@@ -95,7 +95,14 @@ def generate_reports(store, folder, delivery, metrics, held_dates):
         table.writerows(summary.values())
     with writer(folder / 'sampling_summary.csv', quality.SAMPLING_FIELDS) as table:
         table.writerows(sampling)
-    decisions = temperature.review(summary, supplied, delivery.expected_date, held_dates)
+    decisions = temperature.review(summary, supplied, target, held_dates)
+    if target is None:
+        # Do not let old data conceal incomplete station coverage in the new archive.
+        affected = temperature.archive_coverage_holds(decisions, supplied) - held_dates
+        for day in affected:
+            store.set_status(day, 'hold')
+        if affected:
+            decisions = temperature.review(summary, supplied, target, held_dates | affected)
     with writer(folder / 'temperature_review.csv', temperature.COLUMNS) as table:
         table.writerows(decisions)
     holds, held = delivery_holds(decisions, supplied, target)
@@ -103,4 +110,5 @@ def generate_reports(store, folder, delivery, metrics, held_dates):
                 later_records_excluded=later_records, device_days=len(summary),
                 devices=len(sampling), quality_flags=n_flags,
                 holds=holds, delivery_held=held,
+                missing_delivery_periods=missing_delivery_periods(summary, target),
                 review_candidates=sum(row['decision'] == 'review readings' for row in decisions))

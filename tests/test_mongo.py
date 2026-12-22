@@ -65,13 +65,14 @@ class MongoIntegration(unittest.TestCase):
                 root = Path(temp)
                 day = date(2020, 7, 16)
 
-                def send(data, expected=None, corrected=False):
+                def send(data, expected=None, corrected=False, replace_day=False):
                     path = root / 'day.csv'
                     with path.open('w', newline='') as stream:
                         writer = csv.writer(stream)
                         writer.writerow(['device', 'ts', 'temp'])
                         writer.writerows(data)
-                    return run_import(store, path, root, expected_date=expected, corrected=corrected)[0]
+                    return run_import(store, path, root, expected_date=expected,
+                                      corrected=corrected, replace_day=replace_day)[0]
 
                 send(samples(13) + samples(14) + samples(15))
                 data = samples(16, 21)
@@ -87,6 +88,13 @@ class MongoIntegration(unittest.TestCase):
                 self.assertNotIn(day, store.held_dates())
                 self.assertEqual(send(repaired, day)['duplicates'], 300)
                 self.assertEqual(store.count(), 1200)
+                device, stamp, _ = updated
+                extra = [(device, stamp + i, 23) for i in range(1, 12)]
+                self.assertFalse(send(repaired + extra, day)['reports_ready'])
+                result = send(repaired, day, replace_day=True)
+                self.assertTrue(result['reports_ready'] and result['reconciled'])
+                self.assertEqual((result['removed'], store.count()), (11, 1200))
+                self.assertEqual(send(repaired, day, replace_day=True)['removed'], 0)
         finally:
             try:
                 store.client.drop_database(db)

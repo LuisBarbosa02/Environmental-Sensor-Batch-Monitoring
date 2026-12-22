@@ -68,6 +68,11 @@ class MongoStore:
                for doc, old in changes]
         return self.collection.bulk_write(ops, ordered=True).modified_count
 
+    def remove_unchanged(self, readings):
+        from pymongo import DeleteOne
+        # Each filter includes the device, exact UTC microsecond and original values.
+        return self.collection.bulk_write([DeleteOne(row) for row in readings], ordered=True).deleted_count
+
     def readings(self):
         return self.collection.find({}, {'_id': 0}).sort([('device', 1), ('timestamp_us', 1)])
 

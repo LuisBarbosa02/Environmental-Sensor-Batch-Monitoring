@@ -22,7 +22,7 @@ def start(output, path, metrics, expected_date):
     audit = dict(run_id=run_id, source=str(path), started_at=now(), status='running',
                  expected_date=expected_date.isoformat() if expected_date else None,
                  fields=['device', 'ts', *metrics], rejection_reasons={}, source_rows=0, inserted=0, duplicates=0,
-                 rejected=0, conflicts=0, corrected=0, completed_batches=0, failed_batch=None,
+                 rejected=0, conflicts=0, corrected=0, removed=0, completed_batches=0, failed_batch=None,
                  pending_rows=0, database_connected=False, database_status_at_end='unknown',
                  reports_ready=False, write_outcome_uncertain=False, holds=[])
     save(folder, audit)
@@ -41,7 +41,7 @@ def reconcile(audit, stored):
     audit['reconciled'] = (
         audit['source_total'] == audit['source_rows']
         == audit['inserted'] + audit['duplicates'] + audit['rejected'] + audit['corrected']
-        and stored == audit['stored_before'] + audit['inserted']
+        and stored == audit['stored_before'] + audit['inserted'] - audit['removed']
     )
     if not audit['reconciled']:
         raise RuntimeError('record counts do not reconcile')

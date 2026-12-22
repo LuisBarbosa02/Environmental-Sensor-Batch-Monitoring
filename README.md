@@ -49,7 +49,7 @@ docker compose run --rm importer python -m app.main --csv reports/day19.csv --ex
 
 Expect 51,194 readings, zero new inserts and no holds. Each station must cover all 24 UTC hours and stay within 10% of its median daily count for 13–15 July.
 
-Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/import_audit.json`.
+Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/import_audit.json`. Check `missing_delivery_periods` for gaps between recorded dates. Request those files, import each with its expected UTC date, then rerun the latest day to refresh the reports.
 
 | Exit code | Action |
 |---|---|
@@ -59,7 +59,7 @@ Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/im
 
 ### Correct a delivery
 
-Use `--expected-date` for the scheduled UTC day. A file containing only the wrong day would otherwise pass the date check. Failed deliveries stay on hold and cannot contribute to the reference or three-day count. Omit the option for multi-day archives.
+Use `--expected-date` for the scheduled UTC day. A file containing only the wrong day would otherwise pass the date check. Failed deliveries stay on hold and cannot contribute to the reference or three-day count. Omit the option for multi-day archives. An archive rejection with a readable timestamp puts that date on hold. Resolve the hold by importing the confirmed daily file with `--expected-date`.
 
 Retry normally for missing or rejected rows, including wrong dates. To replace a stored measurement, keep the original CSV and use the provider’s complete, confirmed file for that day.
 
@@ -67,7 +67,13 @@ Retry normally for missing or rejected rows, including wrong dates. To replace a
 docker compose run --rm importer python -m app.main --csv data/2020-07-19_corrected.csv --expected-date 2020-07-19 --corrected
 ```
 
-The file must cover every station and hour and include every stored device and timestamp pair for that day. Corrections update validated measurements only. An incorrect but plausible temperature can pass validation, so confirm it with the provider. Check `corrected`, `error` and `reports_ready` in the audit. Retry an interrupted correction with the same command.
+Use `--corrected` when every stored device and timestamp pair is present. Use `--replace-day` instead only when the provider confirms that the full file supersedes the day, including removal of extra or mistimed readings.
+
+```bash
+docker compose run --rm importer python -m app.main --csv data/2020-07-19_corrected.csv --expected-date 2020-07-19 --replace-day
+```
+
+Both modes check the file before writing. A replacement saves omitted readings in `planned_removals.json` before removing them. Check `removed`, `corrected` and `reports_ready` in the audit. Retry interruptions with the same file and command. A plausible but incorrect value can pass validation, so confirm changes with the provider.
 
 ## Environmental analyst
 

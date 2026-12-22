@@ -1,5 +1,6 @@
 """Replay complete and faulty daily deliveries through the real importer."""
 import csv
+import json
 import tempfile
 import unittest
 from datetime import date, datetime, timezone
@@ -217,3 +218,87 @@ class DailyWorkflow(unittest.TestCase):
             self.assertIn('omits a stored reading', result['error'])
             self.assertNotIn((new_id, new_time * 1_000_000), self.store.docs)
             self.assertIn((device, stamp * 1_000_000), self.store.docs)
+
+    def test_replace_111_with_100_and_repeat(self):
+        clean = samples(16, 21)
+        device, ts, _ = clean[0]
+        extras = [(device, ts + i, 29) for i in range(1, 12)]
+        self.assertFalse(self.send(clean + extras, 16)['reports_ready'])
+        self.assertFalse(self.send(clean, 16)['reports_ready'])
+        self.assertEqual(self.send(clean, 16, corrected=True)['status'], 'failed')
+        before = self.store.count()
+        result = self.send(clean, 16, replace_day=True)
+        self.assertTrue(result['reports_ready'] and result['reconciled'])
+        self.assertEqual((result['removed'], self.store.count()), (11, before - 11))
+        backup = self.root / result['run_id'] / 'planned_removals.json'
+        self.assertEqual({r['timestamp_us'] for r in json.loads(backup.read_text())},
+                         {t * 1_000_000 for _, t, _ in extras})
+        self.assertEqual(self.decision(16)['records'], '100')
+        again = self.send(clean, 16, replace_day=True)
+        self.assertEqual((again['inserted'], again['corrected'], again['removed']), (0, 0, 0))
+
+    def test_replacement_checks_first_and_only_changes_one_day(self):
+        clean = samples(16, 21)
+        self.send(clean, 16)
+        self.send(samples(17), 17)
+        before = dict(self.store.docs)
+        for bad in (clean[100:], clean[11:], samples(17), clean + [(*clean[0][:2], 28)]):
+            self.assertEqual(self.send(bad, 16, replace_day=True)['status'], 'failed')
+            self.assertEqual(before, self.store.docs)
+        self.assertEqual(self.send(clean, replace_day=True)['status'], 'failed')
+        device, stamp, _ = clean[0]
+        fixed = [(device, stamp + 1, 22), (*clean[1][:2], 23)] + clean[2:]
+        result = self.send(fixed, 16, replace_day=True)
+        self.assertEqual((result['removed'], result['inserted'], result['corrected']), (1, 1, 1))
+        self.assertNotIn((device, stamp * 1_000_000), self.store.docs)
+        self.assertEqual(self.store.docs[device, (stamp + 1) * 1_000_000]['measurements']['temp'], 22)
+        self.assertEqual(self.store.count(), len(before))
+
+    def test_interrupted_removal_keeps_hold_and_can_resume(self):
+        clean = samples(16)
+        device, stamp, _ = clean[0]
+        self.send(clean + [(device, stamp + i, 21) for i in range(1, 12)], 16)
+        remove = self.store.remove_unchanged
+
+        def interrupt(batch):
+            remove(batch[:2])
+            raise ConnectionError('interrupted after two removals')
+
+        with patch.object(self.store, 'remove_unchanged', interrupt):
+            failed = self.send(clean, 16, replace_day=True)
+        self.assertEqual(failed['status'], 'failed')
+        self.assertTrue(failed['write_outcome_uncertain'])
+        self.assertIn(date(2020, 7, 16), self.store.held_dates())
+        retry = self.send(clean, 16, replace_day=True)
+        self.assertEqual((retry['removed'], retry['reports_ready']), (9, True))
+
+    def test_archive_conflict_cannot_trigger_later_review(self):
+        first = samples(16, 22)
+        archive = first + [(*first[0][:2], 28)] + samples(17, 22)
+        self.assertEqual(self.send(archive)['conflicts'], 1)
+        self.assertEqual(self.store.held_dates(), {date(2020, 7, 16)})
+        later = self.send(samples(18, 22), 18)
+        self.assertIn('unresolved delivery', self.decision(16)['decision'])
+        self.assertEqual((later['review_candidates'], self.decision(18)['consecutive_days']), (0, '2'))
+        self.assertTrue(self.send(first, 16)['reports_ready'])
+        self.send(samples(18, 22), 18)
+        self.assertEqual(self.decision(18)['decision'], 'review readings')
+
+    def test_archive_invalid_reference_and_incomplete_coverage(self):
+        ref = samples(13, 19, 92)
+        bad = (*ref[0][:2], 'invalid')
+        self.send(ref + [bad] + samples(16)[100:] + samples(17))
+        self.assertIn(date(2020, 7, 13), self.store.held_dates())
+        self.assertIn(date(2020, 7, 16), self.store.held_dates())
+        self.send(samples(18, 22), 18)
+        self.assertEqual(self.decision(18)['reference_c'], '')
+
+    def test_missing_delivery_diagnostic_and_backfill(self):
+        self.send(samples(16, 21), 16)
+        daily = self.send(samples(18, 21), 18)
+        self.assertEqual(daily['missing_delivery_periods'],
+                         [{'start': '2020-07-17', 'end': '2020-07-17', 'days': 1}])
+        self.assertEqual(self.decision(18)['consecutive_days'], '1')
+        self.send(samples(17, 21), 17)
+        self.assertEqual(self.send(samples(18, 21), 18)['missing_delivery_periods'], [])
+        self.assertEqual(self.decision(18)['consecutive_days'], '3')

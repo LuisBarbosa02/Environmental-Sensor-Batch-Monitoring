@@ -7,7 +7,7 @@ from pathlib import Path
 from . import audit as audit_log
 from .batch import write_batch
 from .config import STATIONS
-from .correction import checked_correction
+from .correction import checked_correction, remove_superseded
 from .coverage import Delivery
 from .preprocess import METRICS, records
 from .report import generate_reports
@@ -33,12 +33,12 @@ def load_batches(store, rows, folder, audit, batch_size, fail_after, delivery):
 
 
 def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
-               expected_date=None, corrected=False):
+               expected_date=None, corrected=False, replace_day=False):
     path = Path(path)
     audit, folder = audit_log.start(output, path, METRICS, expected_date)
-    audit['correction_mode'] = corrected
+    audit.update(correction_mode=corrected or replace_day, replace_day=replace_day)
     try:
-        if corrected and expected_date is None:
+        if audit['correction_mode'] and expected_date is None:
             raise ValueError('a correction requires an expected UTC date')
         if not 1 <= batch_size <= 1000:
             raise ValueError('batch size must be between 1 and 1000')
@@ -51,10 +51,16 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
         delivery = Delivery(expected_date)
         rows = records(path, expected_date, stations=STATIONS)
         try:
-            source = checked_correction(store, rows, expected_date) if corrected else rows
+            source, removals = rows, []
+            if audit['correction_mode']:
+                source, removals = checked_correction(store, rows, expected_date, replace_day)
             load_batches(store, source, folder, audit, batch_size, fail_after_batches, delivery)
         finally:
             rows.close()
+        if removals:
+            if audit['rejected'] or audit['source_rows'] != audit['source_total']:
+                raise RuntimeError('incomplete replacement, no readings removed')
+            remove_superseded(store, removals, folder, audit, batch_size)
         audit_log.reconcile(audit, store.count())
         held = store.held_dates()
         if expected_date and not audit['rejected']:

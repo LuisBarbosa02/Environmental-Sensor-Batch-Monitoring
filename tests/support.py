@@ -21,6 +21,15 @@ class MemoryStore:
             self.docs[key(doc)]['measurements'].update(doc['measurements'])
         return len(changes)
 
+    def remove_unchanged(self, readings):
+        removed = 0
+        for row in readings:
+            current = self.docs.get(key(row))
+            if current and current['measurements'] == row['measurements']:
+                del self.docs[key(row)]
+                removed += 1
+        return removed
+
     def ping(self):
         pass
     def setup(self):

@@ -1,4 +1,5 @@
 """Compare station days with the pilot reference and identify runs for human review."""
+from datetime import date
 from statistics import fmean, median
 
 from .config import REFERENCE, REVIEW_DAYS, STATIONS
@@ -64,6 +65,14 @@ def assess_station(device, rows, dates, supplied, delivery_dates, held_dates):
                    reference_c=round(baseline, 4) if baseline is not None and day >= REFERENCE[-1] else None,
                    difference_c=round(delta, 4) if delta is not None else None,
                    consecutive_days=streak, decision=decision)
+
+
+def archive_coverage_holds(decisions, supplied):
+    """Persist missing coverage for supplied days, not later days waiting on a reference."""
+    days = {day for _, day in supplied}
+    return {date.fromisoformat(row['date_utc']) for row in decisions
+            if row['decision'].startswith('hold - ') and row['decision'] != 'hold - incomplete reference'
+            and date.fromisoformat(row['date_utc']) in days}
 
 
 def review(summary, supplied, expected, held_dates):

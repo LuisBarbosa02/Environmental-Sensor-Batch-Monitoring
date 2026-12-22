@@ -1,6 +1,6 @@
 """Check delivered station coverage independently of any data already stored."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from .config import COUNT_TOLERANCE
 
@@ -8,6 +8,7 @@ from .config import COUNT_TOLERANCE
 class Delivery:
     def __init__(self, expected_date=None):
         self.expected_date = expected_date
+        self.rejected_days = set()
         self.timestamps = defaultdict(set)
 
     def add(self, doc):
@@ -22,6 +23,20 @@ class Delivery:
                            'missing_hours_utc': sorted(set(range(24)) - hours)}
         self.timestamps.clear()
         return result
+
+
+def missing_delivery_periods(summary, expected_date):
+    """List gaps between observed days up to the scheduled day, without expanding years of dates."""
+    if expected_date is None:
+        return []
+    days = sorted({day for _, day in summary} | {expected_date})
+    gaps = []
+    for previous, current in zip(days, days[1:]):
+        if (current - previous).days > 1:
+            gaps.append({'start': (previous + timedelta(days=1)).isoformat(),
+                         'end': (current - timedelta(days=1)).isoformat(),
+                         'days': (current - previous).days - 1})
+    return gaps
 
 
 def problems(row, typical=None):
