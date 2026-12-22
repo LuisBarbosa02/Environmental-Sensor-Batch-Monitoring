@@ -5,11 +5,46 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from .config import CSV_PATH, METRICS, REPORT_DIR, SOURCE_COLUMNS
+from .config import CSV_PATH, METRICS as DEFAULT_METRICS, REPORT_DIR, SOURCE_COLUMNS, selected_metrics
 from .validation import key, parse_row
 
 
-def columns(headers, metrics=METRICS, mapping=SOURCE_COLUMNS):
+# --- Edit preprocessing here -------------------------------------------------
+# device, ts and temp are required. Uncomment any extra measurements to keep.
+EXTRA_COLUMNS = [
+    # 'humidity',
+    # 'co',
+    # 'lpg',
+    # 'smoke',
+    # 'light',
+    # 'motion',
+]
+
+# Map a standard field to a different CSV header when needed.
+COLUMN_NAMES = {
+    **SOURCE_COLUMNS,
+    # 'temp': 'air_temperature',
+}
+
+
+# Each step edits one selected row in place, before validation.
+# Input values are CSV strings. Raise ValueError for an invalid reading.
+def decimal_comma(row):
+    """Example: convert a temperature such as '21,5' to '21.5'."""
+    row['temp'] = row['temp'].replace(',', '.')
+
+
+# Add, remove or reorder function names here. Leave empty for the original data.
+PROCESSING_STEPS = [
+    # decimal_comma,
+]
+# --- End of editable settings -----------------------------------------------
+
+
+METRICS = selected_metrics(','.join([*DEFAULT_METRICS, *EXTRA_COLUMNS]))
+
+
+def columns(headers, metrics=METRICS, mapping=COLUMN_NAMES):
     if not headers or len(set(headers)) != len(headers):
         raise ValueError('missing or duplicate CSV headers')
     selected = {}
@@ -25,7 +60,7 @@ def columns(headers, metrics=METRICS, mapping=SOURCE_COLUMNS):
     return selected
 
 
-def records(path, expected_date=None, metrics=METRICS, mapping=SOURCE_COLUMNS, stations=None):
+def records(path, expected_date=None, metrics=METRICS, mapping=COLUMN_NAMES, stations=None):
     """Yield the source line, selected fields, typed reading and any rejection reason."""
     with Path(path).open(encoding='utf-8-sig', newline='') as stream:
         reader = csv.DictReader(stream, strict=True)
@@ -35,6 +70,13 @@ def records(path, expected_date=None, metrics=METRICS, mapping=SOURCE_COLUMNS, s
             try:
                 if None in raw:
                     raise ValueError('unexpected extra CSV cell')
+                if PROCESSING_STEPS:
+                    if None in row.values():
+                        raise ValueError('missing selected field')
+                    for step in PROCESSING_STEPS:
+                        step(row)
+                    # Keep exports and imports consistent when a step produces numbers.
+                    row = {name: str(row[name]) if row[name] is not None else '' for name in names}
                 doc = parse_row(row, metrics, expected_date)
                 if stations is not None and doc['device'] not in stations:
                     raise ValueError('unregistered station')
@@ -44,7 +86,7 @@ def records(path, expected_date=None, metrics=METRICS, mapping=SOURCE_COLUMNS, s
                 yield reader.line_num, row, doc, None
 
 
-def prepare(source, output, day=None, metrics=METRICS, mapping=SOURCE_COLUMNS):
+def prepare(source, output, day=None, metrics=METRICS, mapping=COLUMN_NAMES):
     """Export unique readings. Keep the original and any previous export safe on failure."""
     source, output = Path(source), Path(output)
     if source.resolve() == output.resolve():

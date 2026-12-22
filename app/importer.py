@@ -6,9 +6,9 @@ from pathlib import Path
 
 from . import audit as audit_log
 from .batch import write_batch
-from .config import END, METRICS, START, STATIONS
+from .config import END, START, STATIONS
 from .coverage import Delivery
-from .preprocess import records
+from .preprocess import METRICS, records
 from .report import generate_reports
 from .source import inspect_source
 
