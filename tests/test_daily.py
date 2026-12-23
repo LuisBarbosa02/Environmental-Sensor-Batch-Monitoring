@@ -620,6 +620,36 @@ class DailyWorkflow(unittest.TestCase):
         self.assertEqual(float(self.decision(18)['reference_c']), 22)
         self.assertEqual(self.decision(18)['consecutive_days'], '0')
 
+    def test_replaced_reference_resets_all_stations_on_a_historical_hold(self):
+        from app.main import export_history
+        # Only the first station is at the lower limit of 90 readings.
+        self.send(samples(16, 21, 90)[:90] + samples(16, 21)[100:], 16)
+        self.send(samples(17, 21), 17)
+        self.assertEqual(self.send(samples(18, 21), 18)['review_candidates'], 3)
+
+        # The median rises from 100 to 101. Now 90 readings fail the 10% rule.
+        self.assertTrue(self.send(samples(14, 20, 101), 14, replace_day=True)['reports_ready'])
+        daily = self.send(samples(18, 21), 18)
+        self.assertTrue(daily['reports_ready'])
+        self.assertEqual(daily['review_candidates'], 0)
+        self.assertIn('unusual count', self.decision(16)['decision'])
+        for device in STATIONS:
+            self.assertTrue(self.decisions[device, '2020-07-16']['decision'].startswith('hold'))
+            self.assertEqual(self.decisions[device, '2020-07-18']['consecutive_days'], '2')
+
+        archive = self.send(samples(18, 21))
+        self.assertEqual(archive['review_candidates'], 0)
+        history, folder = export_history(self.store, self.root, None)
+        self.assertEqual(history['historical_review_candidates'], 0)
+        with (folder / 'readings.csv').open() as stream:
+            statuses = [r['quality_status'] for r in csv.DictReader(stream)
+                        if r['timestamp_utc'].startswith('2020-07-16')]
+        self.assertEqual(statuses, ['not_assessed'] * 290)
+
+        # A recalculated hold must clear when the original reference is restored.
+        self.assertTrue(self.send(samples(14, 20), 14, replace_day=True)['reports_ready'])
+        self.assertEqual(self.send(samples(18, 21), 18)['review_candidates'], 3)
+
     def test_old_database_builds_summaries_once(self):
         from unittest.mock import call
         self.store.summaries.clear()

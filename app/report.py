@@ -31,12 +31,15 @@ def buffered_readings(buffer, metrics):
 def coverage_review(store, summary, supplied, target, held_dates):
     """Finalize coverage before deriving any station's sampling or temperature limits."""
     decisions = temperature.review(summary, supplied, target, held_dates)
+    # A revised reference can disqualify an older day for every station.
+    # The current daily delivery is handled below to retain its specific errors.
+    affected = temperature.coverage_failures(decisions) - held_dates - {target}
     if target is None:
-        affected = temperature.archive_coverage_holds(decisions, supplied) - held_dates
-        for day in affected:
+        # Only persist failures from this archive. Historical checks are reversible.
+        for day in affected & {day for _, day in supplied}:
             store.set_status(day, 'hold')
-        if affected:
-            decisions = temperature.review(summary, supplied, target, held_dates | affected)
+    if affected:
+        decisions = temperature.review(summary, supplied, target, held_dates | affected)
     holds, held = delivery_holds(decisions, supplied, target)
     if target is not None and held:
         temperature.withhold_day(decisions, target)

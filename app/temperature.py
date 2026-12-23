@@ -89,12 +89,10 @@ def withhold_day(decisions, target):
         row.update(mean_c=None, difference_c=None, consecutive_days=0)
 
 
-def archive_coverage_holds(decisions, supplied):
-    """Persist missing coverage for supplied days, not later days waiting on a reference."""
-    days = {day for _, day in supplied}
+def coverage_failures(decisions):
+    """Find dates with failed coverage, excluding days only waiting for a reference."""
     return {date.fromisoformat(row['date_utc']) for row in decisions
-            if row['decision'].startswith('hold - ') and row['decision'] != 'hold - incomplete reference'
-            and date.fromisoformat(row['date_utc']) in days}
+            if row['decision'].startswith('hold - ') and row['decision'] != 'hold - incomplete reference'}
 
 
 def review(summary, supplied, expected, held_dates):
