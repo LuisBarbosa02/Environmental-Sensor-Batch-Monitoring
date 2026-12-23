@@ -39,6 +39,22 @@ class MongoStore:
         self.deliveries = self.client[database].get_collection(
             'delivery_status', write_concern=self.collection.write_concern)
 
+        self.summaries = self.client[database].get_collection(
+            'daily_summaries', write_concern=self.collection.write_concern)
+
+    def invalidate_day(self, day):
+        self.summaries.delete_many({'row.date_utc': day.isoformat()})
+
+    def save_summary(self, info, blocks):
+        self.summaries.replace_one({'_id': info['_id']}, dict(info, blocks=blocks), upsert=True)
+
+    def earlier_summaries(self, target):
+        return self.summaries.find({'row.date_utc': {'$lt': target.isoformat()}}, {'blocks': 0})
+
+    def read_blocks(self, day_id, keys):
+        fields = {f'blocks.{key}': 1 for key in keys}
+        return self.summaries.find_one({'_id': day_id}, fields)['blocks']
+
     def day_state(self, day):
         return self.deliveries.find_one({'_id': day.isoformat()}) or {}
 
@@ -69,6 +85,7 @@ class MongoStore:
     def setup(self):
         self.ping()
         self.collection.create_index(READING_INDEX, unique=True)
+        self.summaries.create_index('row.date_utc')
         # Retire only the plain secondary index created by the previous version.
         name = 'device_1_timestamp_1'
         old = self.collection.index_information().get(name, {})

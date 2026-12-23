@@ -47,7 +47,7 @@ docker compose run --rm --no-deps importer python -m app.preprocess --day 2020-0
 docker compose run --rm importer python -m app.main --csv reports/day19.csv --expected-date 2020-07-19
 ```
 
-Expect 51,194 readings, zero new inserts and no holds. Each station must cover all 24 UTC hours and stay within 10% of its median daily count for 13–15 July.
+Expect 51,194 readings, zero new inserts, no holds and one current review. Each station must cover all 24 UTC hours and stay within 10% of its median daily count for 13–15 July.
 
 Run one import at a time. After an interruption, repeat the same command with the same file. Unfinished archive dates stay pending until a successful retry or a confirmed daily import.
 
@@ -85,14 +85,20 @@ When upgrading, rebuild the importer. Setup removes the old plain `device_1_time
 
 ## Environmental analyst
 
-Daily reports include history through the expected UTC date. MongoDB counts later readings separately. Full archive reports include all stored dates.
+Daily runs export only the requested UTC day in `readings.csv`, `quality_flags.csv` and `daily_summary.csv`. MongoDB reuses earlier station summaries for temperature comparisons and quality checks. The first run after an upgrade may rebuild missing summaries. Archive imports still report all stored dates.
 
-1. Open `temperature_review.csv` in the approved run folder. Filter for `review readings`. This flags three consecutive valid days above the station’s average daily temperature for 13–15 July.
+1. Open `temperature_review.csv` in the approved run folder. Filter for `scope = current` and `decision = review readings`. This flags three consecutive valid days above the station’s average daily temperature for 13–15 July.
 2. Check `quality_flags.csv` and nearby readings in `readings.csv` for sensor errors before recommending a visit.
 
-Only eligible days contribute to quality checks. Held readings remain visible in `readings.csv`. When the interquartile range is zero, the system flags an isolated change if both neighbours match the common temperature. Flagged readings remain in the daily mean.
+The audit counts current reviews in `review_candidates` and earlier reviews in `historical_review_candidates`. In `readings.csv`, `quality_status` shows `passed`, `review` or `not_assessed` for held days. When the interquartile range is zero, the system flags an isolated change if both neighbours match the common temperature. Flagged readings remain in the daily mean.
 
 On 19 July, station `00:0f:00:70:91:0a` triggered a review at just **0.023 °C above its reference**. Check sensor precision before acting. Real assessments require local seasonal averages.
+
+To inspect earlier readings, export history through 19 July. Omit `--expected-date` for all dates. The export refreshes summaries in MongoDB and writes to `reports/history/` without changing readings, holds or the latest import audit.
+
+```bash
+docker compose run --rm importer python -m app.main --full-history --expected-date 2020-07-19
+```
 
 ## Tests and shutdown
 

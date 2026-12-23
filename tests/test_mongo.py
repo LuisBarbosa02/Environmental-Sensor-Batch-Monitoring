@@ -58,6 +58,7 @@ class MongoQueries(unittest.TestCase):
     def test_only_plain_legacy_index_is_removed(self):
         store = object.__new__(MongoStore)
         store.client = Mock()
+        store.summaries = Mock()
         store.collection = Mock()
         old = {'key': [('device', 1), ('timestamp', 1)], 'v': 2}
         name = 'device_1_timestamp_1'
@@ -138,11 +139,19 @@ class MongoIntegration(unittest.TestCase):
                 store.close()
                 store = MongoStore(MONGO_URI, db)
                 self.assertIn(day, store.held_dates())
+                previous = list(store.earlier_summaries(day))
+                self.assertEqual(len(previous), 9)
+                self.assertTrue(all('blocks' not in info for info in previous))
                 repaired = [updated] + data[1:]
                 self.assertFalse(send(repaired, day)['reports_ready'])
                 result = send(repaired, day, corrected=True)
                 self.assertEqual((result['corrected'], result['reports_ready']), (1, True))
                 self.assertNotIn(day, store.held_dates())
+                key = f'{day}|{updated[0]}'
+                summary = store.summaries.find_one({'_id': key})
+                self.assertAlmostEqual(summary['row']['temp_mean'], 21.07)
+                block = summary['ranges']['temp'][0][-1]
+                self.assertEqual(store.read_blocks(key, [block])[block][-1], 28)
                 self.assertEqual(send(repaired, day)['duplicates'], 300)
                 self.assertEqual(store.count(), 1200)
                 device, stamp, _ = updated

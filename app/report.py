@@ -4,11 +4,11 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import groupby
-from statistics import fmean
 from tempfile import TemporaryFile
 
 from . import quality, temperature
 from .coverage import delivery_holds, missing_delivery_periods
+from .history import collect, station_day
 from .preprocess import EPOCH
 
 
@@ -18,32 +18,6 @@ def writer(path, fields):
         table = csv.DictWriter(stream, fieldnames=fields)
         table.writeheader()
         yield table
-
-
-def summarize(docs, metrics, buffer):
-    """Read MongoDB once. Save the selected values temporarily until coverage is known."""
-    summary = {}
-    cache = csv.writer(buffer)
-    for (device, day), group in groupby(docs, key=lambda d: (d['device'], d['timestamp'].date())):
-        values = {field: [] for field in metrics}
-        hours = set()
-        count = 0
-        for doc in group:
-            count += 1
-            hours.add(doc['timestamp'].hour)
-            measurements = doc['measurements']
-            cache.writerow([device, doc['timestamp_us'], *(measurements.get(m) for m in metrics)])
-            for field in metrics:
-                if field in measurements:
-                    values[field].append(measurements[field])
-        row = dict(device=device, date_utc=day.isoformat(), records=count, hours_covered=len(hours),
-                   flagged_readings=0, suspected_gaps=0, dense_intervals=0)
-        for field, series in values.items():
-            row[field + '_count'] = len(series)
-            for name, operation in [('min', min), ('mean', fmean), ('max', max)]:
-                row[field + '_' + name] = operation(series) if series else None
-        summary[device, day] = row
-    return summary
 
 
 def buffered_readings(buffer, metrics):
@@ -69,20 +43,30 @@ def coverage_review(store, summary, supplied, target, held_dates):
     return decisions, holds, held
 
 
-def write_quality(folder, buffer, metrics, summary, excluded):
-    fields = ('device', 'timestamp_utc', *metrics, 'needs_review')
+def write_quality(folder, buffer, metrics, history, daily, excluded, fetch):
+    fields = ('device', 'timestamp_utc', *metrics, 'quality_status')
     flag_fields = ('device', 'timestamp_utc', 'type', 'metric', 'value', 'detail')
+    eligible = {key: info for key, info in history.items() if key[1] not in excluded}
     sampling = []
     n_flags = 0
     with writer(folder / 'readings.csv', fields) as readings, writer(folder / 'quality_flags.csv', flag_fields) as flags:
-        for device, group in groupby(buffered_readings(buffer, metrics), key=lambda d: d['device']):
-            docs = list(group)
-            rates, limits = quality.thresholds(device, docs, metrics, excluded)
-            sampling.append(rates)
-            for doc, found in quality.checks(docs, metrics, excluded, rates, limits):
-                stamp = doc['timestamp']
-                iso = stamp.isoformat(timespec='microseconds')
-                row = summary[device, stamp.date()]
+        thresholds = {}
+        for device, group in groupby(history, key=lambda key: key[0]):
+            days = [eligible[key] for key in group if key in eligible]
+            thresholds[device] = quality.thresholds(device, days, metrics, fetch)
+            sampling.append(thresholds[device][0])
+        for key, group in groupby(buffered_readings(buffer, metrics), key=station_day):
+            device, day = key
+            row = daily[key]
+            row.update(flagged_readings=0, suspected_gaps=0, dense_intervals=0)
+            if day in excluded:
+                checked = ((doc, []) for doc in group)
+            else:
+                previous = eligible.get((device, day - timedelta(days=1))) if day > date.min else None
+                following = eligible.get((device, day + timedelta(days=1))) if day < date.max else None
+                checked = quality.checks(list(group), metrics, *thresholds[device], previous, following)
+            for doc, found in checked:
+                iso = doc['timestamp'].isoformat(timespec='microseconds')
                 for kind, metric, value, detail in found:
                     flags.writerow(dict(device=device, timestamp_utc=iso, type=kind, metric=metric,
                                         value=value, detail=detail))
@@ -90,37 +74,54 @@ def write_quality(folder, buffer, metrics, summary, excluded):
                     row['dense_intervals'] += kind == 'dense_interval'
                 row['flagged_readings'] += bool(found)
                 n_flags += len(found)
-                readings.writerow(dict(device=device, timestamp_utc=iso, needs_review=bool(found),
+                status = 'review' if found else 'passed'
+                if day in excluded:
+                    status = 'not_assessed'
+                readings.writerow(dict(device=device, timestamp_utc=iso, quality_status=status,
                                        **{m: doc['measurements'].get(m, '') for m in metrics}))
     return sampling, n_flags
 
 
-def generate_reports(store, folder, delivery, metrics, held_dates):
-    target = delivery.expected_date
-    later_records = store.count_after(target) if target else 0
-    supplied = delivery.summarize()
+def generate_reports(store, folder, delivery, metrics, held_dates, stored, *, through=None):
+    """A standalone history export never approves a delivery or changes a hold."""
+    export = delivery is None
+    target = None if export else delivery.expected_date
+    end = through if export else target
+    later_records = store.count_after(end) if end else 0
+    supplied = {} if export else delivery.summarize()
+    current = {target} if target else {day for _, day in supplied}
     with TemporaryFile(mode='w+', dir=folder, encoding='utf-8', newline='') as buffer:
-        summary = summarize(store.readings(end=target), metrics, buffer)
+        history = collect(store, metrics, csv.writer(buffer), end, stored - later_records, export)
+        summary = {key: info['row'] for key, info in history.items()}
         decisions, holds, held = coverage_review(store, summary, supplied, target, held_dates)
         excluded = held_dates | {date.fromisoformat(row['date_utc']) for row in holds}
-        sampling, n_flags = write_quality(folder, buffer, metrics, summary, excluded)
+        daily = {key: row.copy() for key, row in summary.items() if target is None or key[1] == target}
+        sampling, n_flags = write_quality(folder, buffer, metrics, history, daily, excluded, store.read_blocks)
     daily_fields = ['device', 'date_utc', 'records', 'hours_covered', 'flagged_readings',
                     'suspected_gaps', 'dense_intervals']
     daily_fields.extend(f'{m}_{s}' for m in metrics for s in ('count', 'min', 'mean', 'max'))
     with writer(folder / 'daily_summary.csv', daily_fields) as table:
-        table.writerows(summary.values())
+        table.writerows(daily.values())
     with writer(folder / 'sampling_summary.csv', quality.SAMPLING_FIELDS) as table:
         table.writerows(sampling)
-    with writer(folder / 'temperature_review.csv', temperature.COLUMNS) as table:
+    alerts = {'current': 0, 'historical': 0}
+    with writer(folder / 'temperature_review.csv', (*temperature.COLUMNS, 'scope')) as table:
         for row in decisions:
-            # Keep small differences in plain decimal notation in the CSV.
+            scope = 'current' if date.fromisoformat(row['date_utc']) in current else 'historical'
+            if row['decision'] == 'review readings':
+                alerts[scope] += 1
             if row['difference_c'] is not None:
                 row = dict(row, difference_c=format(Decimal(str(row['difference_c'])), 'f'))
-            table.writerow(row)
-    gap_source = supplied if target is None else summary
-    return dict(reported_records=sum(r['records'] for r in summary.values()),
-                later_records_excluded=later_records, device_days=len(summary),
+            table.writerow(dict(row, scope=scope))
+    gap_source = summary if target or export else supplied
+    reported = sum(r['records'] for r in daily.values())
+    earlier = sum(r['records'] for r in summary.values()) - reported
+    if reported + earlier + later_records != stored:
+        raise RuntimeError('report count does not match database')
+    return dict(reported_records=reported, earlier_records_excluded=earlier,
+                assessed_records=sum(row['records'] for (_, day), row in daily.items() if day not in excluded),
+                later_records_excluded=later_records, device_days=len(daily),
                 devices=len(sampling), quality_flags=n_flags,
-                holds=holds, delivery_held=held,
+                holds=holds, delivery_held=None if export else held,
                 missing_delivery_periods=missing_delivery_periods(gap_source, target),
-                review_candidates=sum(row['decision'] == 'review readings' for row in decisions))
+                review_candidates=alerts['current'], historical_review_candidates=alerts['historical'])

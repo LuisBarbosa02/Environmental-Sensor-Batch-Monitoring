@@ -55,7 +55,8 @@ class DatabaseSelectionTests(unittest.TestCase):
             with patch('sys.argv', ['app.main', *args]), patch('app.main.MongoStore') as store, \
                     patch('app.main.run_import') as run, patch('builtins.print'):
                 run.return_value = ({'status': 'completed', 'inserted': 0, 'duplicates': 0, 'rejected': 0,
-                                     'reports_ready': True, 'holds': [], 'review_candidates': 0}, folder)
+                                     'reports_ready': True, 'holds': [], 'review_candidates': 0,
+                                     'historical_review_candidates': 0}, folder)
                 self.assertEqual(main(), 0)
                 store.assert_called_once_with(MONGO_URI, name)
                 self.assertEqual(run.call_args.args[2], folder)

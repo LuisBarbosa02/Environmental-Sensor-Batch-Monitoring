@@ -61,6 +61,8 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
                 source, removals = checked_correction(store, rows, expected_date, replace_day)
                 if replace_day:
                     store.set_status(expected_date, 'hold', protect=True)
+                # A correction can change values without changing the record count.
+                store.invalidate_day(expected_date)
             load_batches(store, source, folder, audit, batch_size, fail_after_batches, delivery, recovery)
         finally:
             rows.close()
@@ -72,9 +74,7 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
         held = store.held_dates(end=expected_date) - recovery.pending
         if expected_date and not audit['rejected']:
             held.discard(expected_date)  # Assess this retry on its own merits.
-        audit.update(generate_reports(store, folder, delivery, METRICS, held))
-        if audit['reported_records'] + audit['later_records_excluded'] != audit['stored_after']:
-            raise RuntimeError('report count does not match database')
+        audit.update(generate_reports(store, folder, delivery, METRICS, held, audit['stored_after']))
         store.ping()
         # An archive can contain held dates. A single delivery requires all its stations.
         ready = not audit['rejected'] and not audit['delivery_held']

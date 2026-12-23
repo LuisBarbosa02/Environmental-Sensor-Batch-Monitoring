@@ -59,16 +59,20 @@ def verify_database():
     """)
 
 
-def verify_analyst(folder):
+def verify_analyst(folder, history):
     with (folder / "temperature_review.csv").open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    alerts = [r for r in rows if r["decision"] == "review readings"]
+    alerts = [r for r in rows if r["scope"] == "current" and r["decision"] == "review readings"]
     check(len(alerts) == 1, "Expected exactly one review")
     row = alerts[0]
     check((row["device"], row["date_utc"], row["consecutive_days"], float(row["difference_c"]))
           == ("00:0f:00:70:91:0a", "2020-07-19", "3", 0.023), "Unexpected review result")
     check(all(r["date_utc"] <= "2020-07-19" for r in rows), "Future date in daily report")
-    with (folder / "quality_flags.csv").open(encoding="utf-8") as f:
+    for filename in ("readings.csv", "quality_flags.csv"):
+        with (folder / filename).open(encoding="utf-8") as f:
+            check(all(r["timestamp_utc"].startswith("2020-07-19T") for r in csv.DictReader(f)),
+                  f"Unexpected date in {filename}")
+    with (history / "quality_flags.csv").open(encoding="utf-8") as f:
         check(any(r["device"] == row["device"] and r["metric"] == "temp"
                   and r["timestamp_utc"].startswith("2020-07-15T15:50:46")
                   and float(r["value"]) == 0 for r in csv.DictReader(f)), "Missing sensor warning")
@@ -100,8 +104,17 @@ def run_tests():
         check(sum(1 for _ in reader) == 51194, "Incorrect daily count")
     daily = ("--csv", day, "--expected-date", "2020-07-19")
     folder = run_case("daily", *daily, inserted=0, duplicates=51194, holds=[],
-                      later_records_excluded=128, reported_records=405043)
-    verify_analyst(folder)
+                      later_records_excluded=128, earlier_records_excluded=353849,
+                      reported_records=51194, quality_flags=47, review_candidates=1, historical_review_candidates=0)
+    compose("run", "--rm", "-T", "--no-deps", "importer", "python", "-m", "app.main",
+            "--full-history", "--expected-date", "2020-07-19", "--output", OUT.as_posix())
+    history = ROOT / OUT / "history"
+    pointer = json.loads((history / "latest_run.json").read_text(encoding="utf-8"))
+    export = history / pointer["run_id"]
+    audit = json.loads((export / "import_audit.json").read_text(encoding="utf-8"))
+    check(audit["reported_records"] == 405043 and audit["quality_flags"] == 1867,
+          "Unexpected history export counts")
+    verify_analyst(folder, export)
 
     print("[5/7] Invalid deliveries and interrupted import (intentional failures)", flush=True)
     run_case("wrong_date", "--csv", day, "--expected-date", "2020-07-18",

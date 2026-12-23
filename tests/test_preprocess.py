@@ -55,7 +55,7 @@ class PreprocessingTests(unittest.TestCase):
         self.assertEqual(next(store.readings())['measurements'], {'temp': 21.5})
         with (folder / 'readings.csv').open() as stream:
             header = next(csv.reader(stream))
-        self.assertEqual(header, ['device', 'timestamp_utc', 'temp', 'needs_review'])
+        self.assertEqual(header, ['device', 'timestamp_utc', 'temp', 'quality_status'])
 
     def test_invalid_headers_or_no_rows(self):
         for data in ('device,ts,temp,temp\nA,1594512000,22,23\n', 'ts,temp\n1,20\n', 'ts,temp,device\n'):

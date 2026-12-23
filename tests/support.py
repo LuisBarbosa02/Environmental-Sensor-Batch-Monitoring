@@ -6,10 +6,24 @@ from app.validation import key
 class MemoryStore:
     def __init__(self):
         self.docs = {}
+        self.summaries = {}
         self.statuses = {}
         self.sources = {}
         self.replaced = set()
         self.replacement_pending = set()
+
+    def invalidate_day(self, day):
+        for device in STATIONS:
+            self.summaries.pop(f'{day}|{device}', None)
+
+    def save_summary(self, info, blocks):
+        self.summaries[info['_id']] = info, blocks
+
+    def earlier_summaries(self, target):
+        return (info for info, _ in self.summaries.values() if info['row']['date_utc'] < target.isoformat())
+
+    def read_blocks(self, day_id, keys):
+        return {key: self.summaries[day_id][1][key] for key in keys}
 
     def day_state(self, day):
         return dict(status=self.statuses.get(day), replaced=day in self.replaced,

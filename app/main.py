@@ -8,6 +8,29 @@ from pathlib import Path
 from .config import MONGO_URI, DATABASE, CSV_PATH, REPORT_DIR, BATCH_SIZE
 from .database import MongoStore
 from .importer import run_import
+from .preprocess import METRICS
+from .report import generate_reports
+from . import audit as audit_log
+
+
+def export_history(store, output, through):
+    """Keep the analyst's export separate from the latest delivery audit."""
+    audit, folder = audit_log.start(output / 'history', 'MongoDB', METRICS, None)
+    audit.update(export_through=through.isoformat() if through else None)
+    try:
+        store.ping()
+        audit.update(database_connected=True, stored_after=store.count())
+        audit.update(generate_reports(store, folder, None, METRICS, store.held_dates(end=through),
+                                      audit['stored_after'], through=through))
+        store.ping()
+        audit.update(status='completed', database_status_at_end='reachable',
+                     reports_ready=audit['assessed_records'] > 0)
+    except (Exception, KeyboardInterrupt) as exc:
+        audit_log.fail(audit, exc, store)
+        logging.error('Export failed: %s', exc)
+    audit_log.finish(folder, audit)
+    audit_log.publish(folder, audit)
+    return audit, folder
 
 
 def main():
@@ -19,6 +42,8 @@ def main():
     parser.add_argument('--expected-date', type=date.fromisoformat, help='Require one UTC date (YYYY-MM-DD)')
     parser.add_argument('--fail-after-batches', type=int, help='Controlled interruption for tests')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--full-history', action='store_true',
+                      help='Export stored readings without importing a file. Optionally end at --expected-date.')
     mode.add_argument('--corrected', action='store_true', help='Correct measurements without removing readings')
     mode.add_argument('--replace-day', action='store_true',
                       help='Use the confirmed full UTC day, removing stored readings absent from this file')
@@ -27,16 +52,26 @@ def main():
         parser.error('use 1 to 63 letters, numbers, underscores or hyphens for --database')
     if (args.corrected or args.replace_day) and (args.expected_date is None or args.csv is None):
         parser.error('a correction or replacement requires --csv and --expected-date')
+    if args.full_history and (args.csv is not None or args.fail_after_batches is not None):
+        parser.error('--full-history cannot import a CSV or simulate a batch failure')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s | %(levelname)s | %(message)s')
     output = args.output or (REPORT_DIR if args.database == DATABASE else REPORT_DIR / args.database)
     store = MongoStore(MONGO_URI, args.database)
     try:
-        audit, folder = run_import(store, args.csv or CSV_PATH, output, args.batch_size,
-                                   args.fail_after_batches, args.expected_date, corrected=args.corrected,
-                                   replace_day=args.replace_day)
+        if args.full_history:
+            audit, folder = export_history(store, output, args.expected_date)
+        else:
+            audit, folder = run_import(store, args.csv or CSV_PATH, output, args.batch_size,
+                                       args.fail_after_batches, args.expected_date, corrected=args.corrected,
+                                       replace_day=args.replace_day)
         print(f"{args.database} {audit['status']}: {folder / 'import_audit.json'}")
         if audit['status'] != 'completed':
             return 1
+        print(f"Held station-days: {len(audit['holds'])}. Current reviews: {audit['review_candidates']}. "
+              f"Historical reviews: {audit['historical_review_candidates']}.")
+        if args.full_history:
+            print(f"Exported {audit['reported_records']} readings. Exclude held days.")
+            return 0 if audit['reports_ready'] else 2
         print(f"Inserted {audit['inserted']}, duplicates {audit['duplicates']}, rejected {audit['rejected']}.")
         if args.corrected or args.replace_day:
             print(f"Corrected {audit['corrected']} readings, removed {audit['removed']}.")
@@ -45,7 +80,6 @@ def main():
         if not audit['reports_ready']:
             print('Hold this delivery. Check holds and rejection_reasons in import_audit.json.')
             return 2
-        print(f"Held station-days: {len(audit['holds'])}. Review candidates: {audit['review_candidates']}.")
         return 0
     finally:
         store.close()

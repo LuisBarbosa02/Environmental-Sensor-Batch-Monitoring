@@ -96,7 +96,7 @@ class DailyWorkflow(unittest.TestCase):
         self.assertTrue(replay['reports_ready'])
         self.assertEqual(replay['later_records_excluded'], 300)
         self.assertEqual(replay['reported_records'], baseline['reported_records'])
-        self.assertEqual(self.store.count(), baseline['reported_records'] + 300)
+        self.assertEqual(self.store.count(), baseline['reported_records'] + baseline['earlier_records_excluded'] + 300)
         for name in ('readings', 'daily_summary', 'sampling_summary', 'quality_flags', 'temperature_review'):
             before = self.root / baseline['run_id'] / (name + '.csv')
             after = self.root / replay['run_id'] / (name + '.csv')
@@ -395,7 +395,7 @@ class DailyWorkflow(unittest.TestCase):
                 self.assertFalse(json.loads((self.root / 'latest_run.json').read_text())['reports_ready'])
             self.assertTrue(self.send(samples(16), 16)['reports_ready'])
 
-    def test_correction_and_report_request_separate_date_ranges(self):
+    def test_correction_and_report_read_only_requested_date(self):
         from unittest.mock import call
         day = date(2020, 7, 16)
         self.send(samples(16), 16)
@@ -404,7 +404,7 @@ class DailyWorkflow(unittest.TestCase):
              patch.object(self.store, 'count_day', wraps=self.store.count_day) as counts:
             result = self.send(samples(16, 22), 16, corrected=True)
         self.assertEqual((result['corrected'], result['later_records_excluded']), (300, 300))
-        self.assertEqual(reads.call_args_list, [call(start=day, end=day), call(end=day)])
+        self.assertEqual(reads.call_args_list, [call(start=day, end=day)] * 2)
         self.assertEqual(counts.call_args_list, [call(device, date(2020, 7, d))
                                                  for device in STATIONS for d in (13, 14, 15)])
 
@@ -524,7 +524,8 @@ class DailyWorkflow(unittest.TestCase):
         self.send(samples(16, 21) + samples(17, 21) + samples(18, 21))
         audit = self.send(samples(19, 21)[100:], 19)
         self.assertFalse(audit['reports_ready'])
-        self.assertEqual(audit['review_candidates'], 3)
+        self.assertEqual(audit['review_candidates'], 0)
+        self.assertEqual(audit['historical_review_candidates'], 3)
         self.assertEqual(self.decision(18)['decision'], 'review readings')
         self.assertEqual(self.decision(18)['consecutive_days'], '3')
 
@@ -569,7 +570,7 @@ class DailyWorkflow(unittest.TestCase):
         self.assertEqual([(w['device'], w['type'], float(w['value'])) for w in warnings],
                          [(device, 'isolated_temperature_change', 80)])
         with (folder / 'readings.csv').open() as stream:
-            marked = [r for r in csv.DictReader(stream) if r['needs_review'] == 'True']
+            marked = [r for r in csv.DictReader(stream) if r['quality_status'] == 'review']
         self.assertEqual([r['timestamp_utc'] for r in marked], [warnings[0]['timestamp_utc']])
 
     def test_flat_temperature_fallback_distinguishes_dip_and_sustained_change(self):
@@ -581,3 +582,83 @@ class DailyWorkflow(unittest.TestCase):
         with (self.root / result['run_id'] / 'quality_flags.csv').open() as stream:
             warnings = list(csv.DictReader(stream))
         self.assertEqual([w['type'] for w in warnings], ['isolated_temperature_change'])
+
+    def test_normal_day_separates_old_alerts_and_exports_only_today(self):
+        self.send(samples(16, 21) + samples(17, 21) + samples(18, 21))
+        daily = self.send(samples(19, 20), 19)
+        self.assertEqual((daily['review_candidates'], daily['historical_review_candidates']), (0, 3))
+        self.assertEqual((self.decision(18)['scope'], self.decision(19)['scope']), ('historical', 'current'))
+        self.assertEqual((daily['reported_records'], daily['earlier_records_excluded']), (300, 1803))
+        with (self.root / daily['run_id'] / 'readings.csv').open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 300)
+        self.assertTrue(all(r['timestamp_utc'].startswith('2020-07-19') for r in rows))
+        self.assertEqual({r['quality_status'] for r in rows}, {'passed'})
+
+    def test_history_export_does_not_release_held_data_or_change_latest_import(self):
+        from app.main import export_history
+        self.send(samples(16)[100:], 16)
+        pointer = self.root / 'latest_run.json'
+        original = pointer.read_bytes()
+        status = self.store.statuses.copy()
+        audit, folder = export_history(self.store, self.root, None)
+        self.assertTrue(audit['reports_ready'])
+        self.assertEqual(pointer.read_bytes(), original)
+        self.assertEqual(status, self.store.statuses)
+        with (folder / 'readings.csv').open() as stream:
+            rows = [r for r in csv.DictReader(stream) if r['timestamp_utc'].startswith('2020-07-16')]
+        self.assertEqual(len(rows), 200)
+        self.assertEqual({r['quality_status'] for r in rows}, {'not_assessed'})
+        self.assertEqual(audit['assessed_records'], 903)
+
+    def test_reference_correction_changes_an_existing_streak(self):
+        self.send(samples(16, 21) + samples(17, 21) + samples(18, 21))
+        self.assertEqual(self.decision(18)['decision'], 'review readings')
+        updated = self.send(samples(14, 26), 14, corrected=True)
+        self.assertEqual(updated['corrected'], 300)
+        self.send(samples(18, 21), 18)
+        self.assertEqual(float(self.decision(18)['reference_c']), 22)
+        self.assertEqual(self.decision(18)['consecutive_days'], '0')
+
+    def test_old_database_builds_summaries_once(self):
+        from unittest.mock import call
+        self.store.summaries.clear()
+        day = date(2020, 7, 16)
+        with patch.object(self.store, 'readings', wraps=self.store.readings) as reads:
+            first = self.send(samples(16, 21), 16)
+            retry = self.send(samples(16, 21), 16)
+        self.assertEqual(reads.call_args_list, [call(start=day, end=day), call(end=date(2020, 7, 15)),
+                                                call(start=day, end=day)])
+        self.assertEqual(first['reported_records'], 300)
+        self.assertEqual(first['earlier_records_excluded'], 903)
+        self.assertEqual(retry['inserted'], 0)
+
+    def test_midnight_neighbours_match_full_history(self):
+        from app.main import export_history
+        self.store = MemoryStore()
+        self.send(samples(13) + samples(14) + samples(15))
+        data = samples(16)
+        data[0] = (*data[0][:2], 50)
+        daily = self.send(data, 16)
+        self.send(samples(17), 17)
+        history, folder = export_history(self.store, self.root, date(2020, 7, 16))
+        self.assertEqual((history['reported_records'], history['later_records_excluded']), (1200, 300))
+        with (self.root / daily['run_id'] / 'quality_flags.csv').open() as stream:
+            flags = list(csv.DictReader(stream))
+        self.assertEqual([r['type'] for r in flags], ['isolated_temperature_change'])
+        with (folder / 'quality_flags.csv').open() as stream:
+            self.assertEqual(flags, list(csv.DictReader(stream)))
+
+
+class DailyDistributions(unittest.TestCase):
+    def test_exact_quartiles_match_raw_data_across_days(self):
+        from random import Random
+        from statistics import quantiles
+        from app.distribution import partition, percentiles
+        rng = Random(42)
+        groups = [[], [20] * 800, [rng.randint(0, 30) for _ in range(1500)],
+                  [rng.random() * 40 for _ in range(2200)]]
+        blocks = [{} for _ in groups]
+        parts = [(i, partition(day, blocks[i])) for i, day in enumerate(groups)]
+        actual = percentiles(parts, (1, 2, 3), lambda i, keys: {k: blocks[i][k] for k in keys})
+        self.assertEqual(actual, quantiles([v for day in groups for v in day], method='inclusive'))

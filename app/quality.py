@@ -1,32 +1,34 @@
 """Flag unusual measurements and sampling intervals without deleting valid observations."""
 from itertools import pairwise
-from statistics import median, quantiles
+from .distribution import percentiles
 
 DAY_US = 86_400_000_000
 SAMPLING_FIELDS = ('device', 'records', 'observed_median_interval_s',
                    'suspected_gap_threshold_s', 'dense_threshold_s')
 
 
-def sampling(device, readings):
-    # Never count an interval spanning an excluded or missing calendar day.
-    intervals = [(b['timestamp_us'] - a['timestamp_us']) / 1e6
-                 for a, b in pairwise(readings)
-                 if b['timestamp_us'] // DAY_US - a['timestamp_us'] // DAY_US <= 1]
-    typical = median(intervals) if intervals else None
-    return dict(device=device, records=len(readings), observed_median_interval_s=typical,
-                suspected_gap_threshold_s=typical * 5 if typical else None,
-                dense_threshold_s=typical / 5 if typical else None)
-
-
-def limits_for(readings, metrics):
+def thresholds(device, days, metrics, fetch):
+    """Use eligible days only. Count inter-day intervals only across adjacent days."""
+    intervals = [(d['_id'], d['ranges']['interval']) for d in days]
+    boundaries = []
+    for a, b in pairwise(days):
+        if b['first_us'] // DAY_US - a['last_us'] // DAY_US == 1:
+            gap = (b['first_us'] - a['last_us']) / 1e6
+            boundaries.append((gap, gap, 1, None))
+    intervals.append((None, boundaries))
+    typical, = percentiles(intervals, (2,), fetch)
+    rates = dict(device=device, records=sum(d['row']['records'] for d in days),
+                 observed_median_interval_s=typical,
+                 suspected_gap_threshold_s=typical * 5 if typical else None,
+                 dense_threshold_s=typical / 5 if typical else None)
     limits = {}
     for field in metrics:
-        values = [d['measurements'][field] for d in readings if field in d['measurements']]
-        if len(values) >= 4:
-            q1, _, q3 = quantiles(values, n=4, method='inclusive')
+        if sum(d['row'][field + '_count'] for d in days) >= 4:
+            parts = [(d['_id'], d['ranges'][field]) for d in days]
+            q1, q3 = percentiles(parts, (1, 3), fetch)
             width = q3 - q1
             limits[field] = (q1 - 1.5 * width, q3 + 1.5 * width)
-    return limits
+    return rates, limits
 
 
 def flags_for(doc, metrics, limits, previous_us, rates, neighbors=(None, None)):
@@ -54,29 +56,15 @@ def flags_for(doc, metrics, limits, previous_us, rates, neighbors=(None, None)):
             yield 'dense_interval', 'interval_s', delta, 'Shorter than one fifth of the median'
 
 
-def thresholds(device, docs, metrics, excluded):
-    """Use only days that passed the final coverage checks."""
-    eligible = [doc for doc in docs if doc['timestamp'].date() not in excluded]
-    return sampling(device, eligible), limits_for(eligible, metrics)
-
-
-def checks(docs, metrics, excluded, rates, limits):
-    """Keep held rows in the export without using them as neighboring readings."""
-    previous = None
+def checks(docs, metrics, rates, limits, previous, following):
+    """Check a single eligible day, including its boundaries with eligible neighbours."""
+    previous_us = previous['last_us'] if previous else None
+    before = previous['last_temp'] if previous else None
     for i, doc in enumerate(docs):
-        day = doc['timestamp'].date()
-        if day in excluded:
-            previous = None
-            yield doc, []
-            continue
-        if previous and (day - previous['timestamp'].date()).days > 1:
-            previous = None
-        previous_us = previous['timestamp_us'] if previous else None
-        neighbors = (None, None)
-        if previous and i + 1 < len(docs):
-            following = docs[i + 1]
-            next_day = following['timestamp'].date()
-            if next_day not in excluded and (next_day - day).days <= 1:
-                neighbors = (previous['measurements'].get('temp'), following['measurements'].get('temp'))
-        yield doc, list(flags_for(doc, metrics, limits, previous_us, rates, neighbors))
-        previous = doc
+        if i + 1 < len(docs):
+            after = docs[i + 1]['measurements'].get('temp')
+        else:
+            after = following['first_temp'] if following else None
+        yield doc, list(flags_for(doc, metrics, limits, previous_us, rates, (before, after)))
+        previous_us = doc['timestamp_us']
+        before = doc['measurements'].get('temp')
