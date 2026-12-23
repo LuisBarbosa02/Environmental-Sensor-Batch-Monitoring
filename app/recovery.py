@@ -11,6 +11,12 @@ class Recovery:
         self.correction = audit['correction_mode']
         self.states = {}
         self.pending = set()
+        self.undated_rejections = 0
+
+    @property
+    def releasable(self):
+        """An undated error could belong to any day written by this archive."""
+        return set() if self.undated_rejections else self.pending
 
     def allow(self, doc, is_new):
         """Check a date once per run and mark it pending before the first archive write."""
@@ -38,7 +44,8 @@ class Recovery:
         try:
             day = parse_time(selected.get('ts') or '')[1].date()
         except ValueError:
-            return  # The row is logged, but its date cannot be inferred.
+            self.undated_rejections += 1
+            return
         if self.states.get(day, {}).get('status') != 'hold':
             self.store.set_status(day, 'hold')
             self.states[day] = self.store.day_state(day)
@@ -51,7 +58,7 @@ class Recovery:
             days = [day] if ready else []
         else:
             # Coverage checks can turn pending dates into durable holds.
-            days = [d for d in sorted(self.pending)
+            days = [d for d in sorted(self.releasable)
                     if self.store.day_state(d).get('pending_source') == self.source]
         try:
             for current in days:

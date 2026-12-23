@@ -303,6 +303,49 @@ class DailyWorkflow(unittest.TestCase):
         retry = self.send(clean, 16, replace_day=True)
         self.assertEqual((retry['removed'], retry['reports_ready']), (9, True))
 
+    def test_undated_rejection_blocks_history_until_daily_confirmation(self):
+        from app.main import export_history
+        self.store = MemoryStore()
+        days = {d: samples(d, 20 if d <= 15 else 21) for d in range(13, 19)}
+        archive = [row for rows in days.values() for row in rows]
+        archive.append((STATIONS[0], 'unreadable', 20))
+        result = self.send(archive)
+        self.assertFalse(result['reports_ready'])
+        self.assertEqual((result['inserted'], result['rejected']), (1800, 1))
+        self.assertEqual(result['review_candidates'], 0)
+        self.assertEqual(result['pending_dates'], [f'2020-07-{d}' for d in days])
+        self.assertEqual(result['undated_rejections'], 1)
+        self.assertEqual(self.send(archive)['inserted'], 0)
+        self.assertTrue(all(self.store.day_state(date(2020, 7, d))['status'] == 'pending' for d in days))
+        history, _ = export_history(self.store, self.root, None)
+        self.assertFalse(history['reports_ready'])
+        self.assertEqual((history['assessed_records'], history['historical_review_candidates']), (0, 0))
+
+        for day, rows in days.items():
+            confirmed = self.send(rows, day)
+            self.assertTrue(confirmed['reports_ready'])
+            self.assertEqual((confirmed['inserted'], confirmed['duplicates']), (0, 300))
+        self.assertEqual(confirmed['review_candidates'], 3)
+        self.assertFalse(self.store.held_dates())
+        self.assertEqual(self.store.count(), 1800)
+        self.assertEqual(self.decision(18)['scope'], 'current')
+        history, folder = export_history(self.store, self.root, None)
+        self.assertEqual(history['historical_review_candidates'], 3)
+        with (folder / 'temperature_review.csv').open() as stream:
+            self.assertEqual({r['scope'] for r in csv.DictReader(stream)}, {'historical'})
+
+    def test_undated_row_before_new_days_preserves_approved_history(self):
+        from app.main import export_history
+        data = [(STATIONS[0], '', 21)] + samples(16, 21) + samples(17, 21)
+        result = self.send(data, batch_size=100)
+        self.assertEqual(result['pending_dates'], ['2020-07-16', '2020-07-17'])
+        history, _ = export_history(self.store, self.root, None)
+        self.assertEqual(history['assessed_records'], 903)
+        self.assertEqual(self.send(samples(18, 21), 18)['review_candidates'], 0)
+        self.assertEqual(self.decision(18)['consecutive_days'], '1')
+        self.assertTrue(self.send(samples(16, 21), 16)['reports_ready'])
+        self.assertEqual(self.store.held_dates(), {date(2020, 7, 17)})
+
     def test_archive_conflict_cannot_trigger_later_review(self):
         first = samples(16, 22)
         archive = first + [(*first[0][:2], 28)] + samples(17, 22)

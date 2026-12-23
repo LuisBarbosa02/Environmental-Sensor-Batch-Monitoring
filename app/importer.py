@@ -71,7 +71,10 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
                 raise RuntimeError('incomplete replacement, no readings removed')
             remove_superseded(store, removals, folder, audit, batch_size)
         audit_log.reconcile(audit, store.count())
-        held = store.held_dates(end=expected_date) - recovery.pending
+        if recovery.undated_rejections:
+            audit.update(undated_rejections=recovery.undated_rejections,
+                         pending_dates=[day.isoformat() for day in sorted(recovery.pending)])
+        held = store.held_dates(end=expected_date) - recovery.releasable
         if expected_date and not audit['rejected']:
             held.discard(expected_date)  # Assess this retry on its own merits.
         audit.update(generate_reports(store, folder, delivery, METRICS, held, audit['stored_after']))

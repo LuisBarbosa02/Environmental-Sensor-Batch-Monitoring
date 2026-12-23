@@ -51,7 +51,7 @@ Expect 51,194 readings, zero new inserts, no holds and one current review. Each 
 
 Run one import at a time. After an interruption, repeat the same command with the same file. Unfinished archive dates stay pending until a successful retry or a confirmed daily import.
 
-Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/import_audit.json`. For daily imports, `missing_delivery_periods` lists gaps in stored history through the expected date. For archives, it lists gaps between dates in the submitted file. Request any missing files, import each with its expected date and rerun the latest day to refresh reports. Skip dates already stored.
+Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/import_audit.json`. For daily imports, `missing_delivery_periods` lists gaps in stored history through the expected date. For archives, it lists gaps between dates in the submitted file. Request any missing files, import each with its expected date and rerun the latest day to refresh reports. Skip dates already approved.
 
 The audit lists the stations that failed. A daily hold suspends all stations for that date and preserves earlier results. An archive needs at least one eligible day in the file and no rejected rows. Release only eligible days.
 
@@ -64,6 +64,8 @@ The audit lists the stations that failed. A daily hold suspends all stations for
 ### Correct a delivery
 
 Use `--expected-date` for the scheduled UTC day. A file containing only the wrong day would otherwise pass the date check. Failed deliveries stay on hold and cannot contribute to the reference or three-day count. Omit the option for multi-day archives. An archive rejection with a readable timestamp puts that date on hold. Resolve the hold by importing the confirmed daily file with `--expected-date`.
+
+If an archive row has a missing or unreadable timestamp, the audit lists `undated_rejections` and `pending_dates`. Request a confirmed daily file for each pending date. Import each file with `--expected-date`, starting with the earliest date. Retrying the same invalid archive leaves those dates pending.
 
 Retry normally for missing or rejected rows, including wrong dates. To replace a stored measurement, keep the original CSV and use the provider’s complete, confirmed file for that day.
 
@@ -87,7 +89,7 @@ When upgrading, rebuild the importer. Setup removes the old plain `device_1_time
 
 Daily runs export only the requested UTC day in `readings.csv`, `quality_flags.csv` and `daily_summary.csv`. MongoDB reuses earlier station summaries for temperature comparisons and quality checks. The first run after an upgrade may rebuild missing summaries. Archive imports still report all stored dates.
 
-1. Open `temperature_review.csv` in the approved run folder. Filter for `scope = current` and `decision = review readings`. This flags three consecutive valid days above the station’s average daily temperature for 13–15 July.
+1. Open `temperature_review.csv` in the approved run folder. Filter for `decision = review readings`. Use `scope = current` for the submitted dates. In a `--full-history` export, all rows have `scope = historical`. A review requires three consecutive valid days above the station’s reference temperature.
 2. Check `quality_flags.csv` and nearby readings in `readings.csv` for sensor errors before recommending a visit.
 
 The audit counts current reviews in `review_candidates` and earlier reviews in `historical_review_candidates`. In `readings.csv`, `quality_status` shows `passed`, `review` or `not_assessed` for held days. When the interquartile range is zero, the system flags an isolated change if both neighbours match the common temperature. Flagged readings remain in the daily mean.
