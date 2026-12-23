@@ -6,11 +6,14 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+from collections import Counter
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = "sensorcheck-" + uuid.uuid4().hex[:12]
 OUT = Path("reports") / PROJECT
 DB = "temperature_monitoring"
+DAILY_READINGS = 51194
+DAILY_FLAGS = 47
 ENV = dict(os.environ, COMPOSE_PROJECT_NAME=PROJECT,
            HOST_UID=str(getattr(os, "getuid", lambda: 0)()),
            HOST_GID=str(getattr(os, "getgid", lambda: 0)()))
@@ -35,8 +38,13 @@ def run_case(name, *args, database=DB, exit_code=0, **counts):
     """Use a separate report directory and verify both the exit code and the audit."""
     print(f"\n{name} (expected exit {exit_code})", flush=True)
     directory = OUT / name
-    command = ["python", "-m", "app.main", "--database", database, "--output", directory.as_posix(), *args]
-    compose("run", "--rm", "-T", "--no-deps", "importer", *command, expected=exit_code)
+    if not args and database == DB:
+        # Exercise the image's default CMD on the first import and its retry.
+        compose("run", "--rm", "-T", "--no-deps", "-e", f"REPORT_DIR=/app/{directory.as_posix()}",
+                "importer", expected=exit_code)
+    else:
+        command = ["python", "-m", "app.main", "--database", database, "--output", directory.as_posix(), *args]
+        compose("run", "--rm", "-T", "--no-deps", "importer", *command, expected=exit_code)
     base = ROOT / directory
     pointer = json.loads((base / "latest_run.json").read_text(encoding="utf-8"))
     folder = base / pointer["run_id"]
@@ -59,7 +67,29 @@ def verify_database():
     """)
 
 
+def verify_daily_reports(folder):
+    """Check the exported CSV rows independently of the import audit."""
+    readings = Counter()
+    for filename, expected in (("readings.csv", DAILY_READINGS), ("quality_flags.csv", DAILY_FLAGS)):
+        count = 0
+        with (folder / filename).open(encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                check(row["timestamp_utc"].startswith("2020-07-19T"), f"Unexpected date in {filename}")
+                if filename == "readings.csv":
+                    readings[row["device"]] += 1
+                count += 1
+        check(count == expected, f"{filename}: expected {expected} rows, got {count}")
+
+    with (folder / "daily_summary.csv").open(encoding="utf-8", newline="") as f:
+        summary = list(csv.DictReader(f))
+    check(len(summary) == 3, f"daily_summary.csv: expected 3 rows, got {len(summary)}")
+    check(all(row["date_utc"] == "2020-07-19" for row in summary), "Unexpected date in daily_summary.csv")
+    totals = {row["device"]: int(row["records"]) for row in summary}
+    check(len(totals) == 3 and totals == readings, "Daily station counts do not match readings.csv")
+
+
 def verify_analyst(folder, history):
+    verify_daily_reports(folder)
     with (folder / "temperature_review.csv").open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     alerts = [r for r in rows if r["scope"] == "current" and r["decision"] == "review readings"]
@@ -68,10 +98,6 @@ def verify_analyst(folder, history):
     check((row["device"], row["date_utc"], row["consecutive_days"], float(row["difference_c"]))
           == ("00:0f:00:70:91:0a", "2020-07-19", "3", 0.023), "Unexpected review result")
     check(all(r["date_utc"] <= "2020-07-19" for r in rows), "Future date in daily report")
-    for filename in ("readings.csv", "quality_flags.csv"):
-        with (folder / filename).open(encoding="utf-8") as f:
-            check(all(r["timestamp_utc"].startswith("2020-07-19T") for r in csv.DictReader(f)),
-                  f"Unexpected date in {filename}")
     with (history / "quality_flags.csv").open(encoding="utf-8") as f:
         check(any(r["device"] == row["device"] and r["metric"] == "temp"
                   and r["timestamp_utc"].startswith("2020-07-15T15:50:46")
@@ -101,11 +127,12 @@ def run_tests():
     with (ROOT / day).open(encoding="utf-8") as f:
         reader = csv.reader(f)
         check(next(reader, []) == ["device", "ts", "temp"], "Unexpected selected fields")
-        check(sum(1 for _ in reader) == 51194, "Incorrect daily count")
+        check(sum(1 for _ in reader) == DAILY_READINGS, "Incorrect daily count")
     daily = ("--csv", day, "--expected-date", "2020-07-19")
-    folder = run_case("daily", *daily, inserted=0, duplicates=51194, holds=[],
+    folder = run_case("daily", *daily, inserted=0, duplicates=DAILY_READINGS, holds=[],
                       later_records_excluded=128, earlier_records_excluded=353849,
-                      reported_records=51194, quality_flags=47, review_candidates=1, historical_review_candidates=0)
+                      reported_records=DAILY_READINGS, quality_flags=DAILY_FLAGS,
+                      review_candidates=1, historical_review_candidates=0)
     compose("run", "--rm", "-T", "--no-deps", "importer", "python", "-m", "app.main",
             "--full-history", "--expected-date", "2020-07-19", "--output", OUT.as_posix())
     history = ROOT / OUT / "history"
@@ -118,7 +145,7 @@ def run_tests():
 
     print("[5/7] Invalid deliveries and interrupted import (intentional failures)", flush=True)
     run_case("wrong_date", "--csv", day, "--expected-date", "2020-07-18",
-             database="wrong_day", exit_code=2, inserted=0, rejected=51194)
+             database="wrong_day", exit_code=2, inserted=0, rejected=DAILY_READINGS)
     source = (ROOT / "data/test_validation.csv").read_text(encoding="utf-8")
     if "station-1" in source:
         run_case("original", "--csv", "data/test_validation.csv", database="original_fixture",
@@ -135,7 +162,7 @@ def run_tests():
     compose("stop", "mongo")
     run_case("offline", *daily, exit_code=1, database_status_at_end="unreachable")
     compose("up", "-d", "--wait", "mongo")
-    run_case("reconnected", *daily, inserted=0, duplicates=51194, holds=[])
+    run_case("reconnected", *daily, inserted=0, duplicates=DAILY_READINGS, holds=[])
 
     print("[7/7] Recreate the containers and check persistence", flush=True)
     compose("down")
