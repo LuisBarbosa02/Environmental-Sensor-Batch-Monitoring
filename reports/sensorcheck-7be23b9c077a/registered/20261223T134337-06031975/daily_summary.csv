@@ -1,0 +1,2 @@
+device,date_utc,records,hours_covered,flagged_readings,suspected_gaps,dense_intervals,temp_count,temp_min,temp_mean,temp_max
+00:0f:00:70:91:0a,2020-07-12,5,1,0,0,0,5,22.0,24.0,26.0

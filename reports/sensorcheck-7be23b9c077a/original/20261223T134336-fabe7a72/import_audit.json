@@ -1,0 +1,70 @@
+{
+  "run_id": "20261223T134336-fabe7a72",
+  "source": "data/test_validation.csv",
+  "started_at": "2026-12-23T13:43:36.575266+00:00",
+  "status": "completed",
+  "expected_date": null,
+  "fields": [
+    "device",
+    "ts",
+    "temp"
+  ],
+  "rejection_reasons": {
+    "unregistered station": 7,
+    "invalid temp": 1
+  },
+  "source_rows": 8,
+  "inserted": 0,
+  "duplicates": 0,
+  "rejected": 8,
+  "conflicts": 0,
+  "corrected": 0,
+  "removed": 0,
+  "completed_batches": 1,
+  "failed_batch": null,
+  "pending_rows": 0,
+  "database_connected": true,
+  "database_status_at_end": "reachable",
+  "reports_ready": false,
+  "write_outcome_uncertain": false,
+  "holds": [
+    {
+      "device": "00:0f:00:70:91:0a",
+      "date_utc": "2020-07-12",
+      "decision": "hold - missing station, unresolved delivery",
+      "reference_count": null
+    },
+    {
+      "device": "1c:bf:ce:15:ec:4d",
+      "date_utc": "2020-07-12",
+      "decision": "hold - missing station, unresolved delivery",
+      "reference_count": null
+    },
+    {
+      "device": "b8:27:eb:bf:9d:51",
+      "date_utc": "2020-07-12",
+      "decision": "hold - missing station, unresolved delivery",
+      "reference_count": null
+    }
+  ],
+  "correction_mode": false,
+  "replace_day": false,
+  "stored_before": 0,
+  "source_sha256": "5601a3c79580f28f2402e1ec7e451a04a2c3e949061515ae69b500d2666d7ffc",
+  "source_total": 8,
+  "stored_after": 0,
+  "reconciled": true,
+  "reported_records": 0,
+  "earlier_records_excluded": 0,
+  "assessed_records": 0,
+  "later_records_excluded": 0,
+  "device_days": 0,
+  "devices": 0,
+  "quality_flags": 0,
+  "delivery_held": true,
+  "missing_delivery_periods": [],
+  "review_candidates": 0,
+  "historical_review_candidates": 0,
+  "unread_rows": 0,
+  "finished_at": "2026-12-23T13:43:36.603469+00:00"
+}
