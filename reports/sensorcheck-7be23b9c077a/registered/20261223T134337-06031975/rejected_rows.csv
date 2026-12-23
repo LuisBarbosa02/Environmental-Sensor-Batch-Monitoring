@@ -1,3 +1,0 @@
-source_row,reason,selected_fields_json
-8,invalid temp,"{""device"": ""00:0f:00:70:91:0a"", ""ts"": ""1594512020"", ""temp"": ""invalid""}"
-9,"conflicting measurement for existing key, original retained","{""device"": ""00:0f:00:70:91:0a"", ""ts"": ""1594512000"", ""temp"": ""99""}"

@@ -1,9 +1,0 @@
-source_row,reason,selected_fields_json
-2,unregistered station,"{""device"": ""station-1"", ""ts"": ""1594512000"", ""temp"": ""22""}"
-3,unregistered station,"{""device"": ""station-1"", ""ts"": ""1594512005"", ""temp"": ""23""}"
-4,unregistered station,"{""device"": ""station-1"", ""ts"": ""1594512010"", ""temp"": ""24""}"
-5,unregistered station,"{""device"": ""station-1"", ""ts"": ""1594512015"", ""temp"": ""25""}"
-6,unregistered station,"{""device"": ""station-1"", ""ts"": ""1594512100"", ""temp"": ""26""}"
-7,unregistered station,"{""device"": ""station-1"", ""ts"": ""1594512000"", ""temp"": ""22""}"
-8,invalid temp,"{""device"": ""station-1"", ""ts"": ""1594512020"", ""temp"": ""invalid""}"
-9,unregistered station,"{""device"": ""station-1"", ""ts"": ""1594512000"", ""temp"": ""99""}"

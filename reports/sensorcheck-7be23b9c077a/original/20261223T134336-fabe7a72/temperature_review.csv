@@ -1,4 +1,0 @@
-device,date_utc,records,hours_covered,reference_count,mean_c,reference_c,difference_c,consecutive_days,decision,scope
-00:0f:00:70:91:0a,2020-07-12,0,0,,,,,0,"hold - missing station, unresolved delivery",historical
-1c:bf:ce:15:ec:4d,2020-07-12,0,0,,,,,0,"hold - missing station, unresolved delivery",historical
-b8:27:eb:bf:9d:51,2020-07-12,0,0,,,,,0,"hold - missing station, unresolved delivery",historical
