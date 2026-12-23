@@ -46,6 +46,9 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
         store.setup()
         audit.update(database_connected=True, stored_before=store.count())
         if expected_date is not None:
+            if not replace_day and store.day_state(expected_date).get('replacement_pending'):
+                raise ValueError(f'{expected_date} has an unfinished replacement. '
+                                 'Retry the confirmed daily file with --replace-day.')
             store.set_status(expected_date, 'hold')
         audit.update(inspect_source(path))
         audit_log.save(folder, audit)

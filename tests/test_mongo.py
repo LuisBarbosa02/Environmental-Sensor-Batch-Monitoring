@@ -17,6 +17,23 @@ from tests.test_daily import samples
 
 
 class MongoQueries(unittest.TestCase):
+    def test_replacement_marker_survives_hold_until_approval(self):
+        store = object.__new__(MongoStore)
+        store.deliveries = Mock()
+        day = date(2020, 7, 16)
+        fields = {}
+        for status, protect, pending in [('hold', True, True), ('hold', False, True),
+                                         ('approved', False, False)]:
+            store.set_status(day, status, protect=protect)
+            key, update = store.deliveries.update_one.call_args.args
+            self.assertEqual(key, {'_id': day.isoformat()})
+            fields.update(update['$set'])
+            for name in update.get('$unset', {}):
+                fields.pop(name, None)
+            self.assertEqual(fields['status'], status)
+            self.assertTrue(fields['replaced'])
+            self.assertEqual(fields.get('replacement_pending', False), pending)
+
     def test_utc_filter_includes_last_microsecond_only(self):
         store = object.__new__(MongoStore)
         store.collection = Mock()
@@ -105,14 +122,14 @@ class MongoIntegration(unittest.TestCase):
                 root = Path(temp)
                 day = date(2020, 7, 16)
 
-                def send(data, expected=None, corrected=False, replace_day=False):
+                def send(data, expected=None, corrected=False, replace_day=False, **options):
                     path = root / 'day.csv'
                     with path.open('w', newline='') as stream:
                         writer = csv.writer(stream)
                         writer.writerow(['device', 'ts', 'temp'])
                         writer.writerows(data)
                     return run_import(store, path, root, expected_date=expected,
-                                      corrected=corrected, replace_day=replace_day)[0]
+                                      corrected=corrected, replace_day=replace_day, **options)[0]
 
                 send(samples(13) + samples(14) + samples(15))
                 data = samples(16, 21)
@@ -131,7 +148,14 @@ class MongoIntegration(unittest.TestCase):
                 device, stamp, _ = updated
                 extra = [(device, stamp + i, 23) for i in range(1, 12)]
                 self.assertFalse(send(repaired + extra, day)['reports_ready'])
+                failed = send(repaired, day, replace_day=True, batch_size=100, fail_after_batches=1)
+                self.assertEqual((failed['status'], failed['removed']), ('failed', 0))
+                store.close()
+                store = MongoStore(MONGO_URI, db)
+                self.assertTrue(store.day_state(day)['replacement_pending'])
+                self.assertIn('--replace-day', send(repaired + extra, day)['error'])
                 result = send(repaired, day, replace_day=True)
+                self.assertFalse(store.day_state(day).get('replacement_pending'))
                 self.assertTrue(result['reports_ready'] and result['reconciled'])
                 self.assertEqual((result['removed'], store.count()), (11, 1200))
                 self.assertEqual(send(repaired, day, replace_day=True)['removed'], 0)

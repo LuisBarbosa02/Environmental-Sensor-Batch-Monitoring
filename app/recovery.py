@@ -63,5 +63,5 @@ class Recovery:
                 if self.archive:
                     self.store.set_status(current, 'pending', source=self.source)
                 else:
-                    self.store.set_status(current, 'hold')
+                    self.store.set_status(current, 'hold', protect=audit['replace_day'])
             raise

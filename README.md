@@ -75,6 +75,8 @@ Use `--corrected` when every stored device and timestamp pair is present. Use `-
 docker compose run --rm importer python -m app.main --csv data/2020-07-19_corrected.csv --expected-date 2020-07-19 --replace-day
 ```
 
+If a replacement stops before approval, rerun the confirmed file with the same date and `--replace-day`. Ordinary imports and `--corrected` cannot release that hold.
+
 Both modes check the complete file against the selected UTC day and reference counts. A replacement saves omitted readings in `planned_removals.json` before deleting them. Ordinary imports cannot add new timestamps to a replaced day. Use a confirmed correction to add them. Check `removed`, `corrected` and `reports_ready` in the audit.
 
 When upgrading, rebuild the importer. Setup removes the old plain `device_1_timestamp_1` index. To protect days replaced with a previous version, rerun `--replace-day` with the latest confirmed file for each such day.

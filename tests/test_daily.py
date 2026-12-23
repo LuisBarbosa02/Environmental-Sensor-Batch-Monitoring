@@ -398,3 +398,47 @@ class DailyWorkflow(unittest.TestCase):
         self.assertFalse(self.send(data)['reports_ready'])
         self.assertIn(date(2020, 7, 16), self.store.held_dates())
         self.assertTrue(self.send(data, 16)['reports_ready'])
+
+    def test_interrupted_replacement_cannot_be_approved_by_old_file(self):
+        self.store = MemoryStore()
+        self.send(samples(13, 19, 400) + samples(14, 20, 400) + samples(15, 21, 400))
+        clean = samples(16, 20, 400)
+        device, stamp, _ = clean[0]
+        old = clean + [(device, stamp + 1, 25)]
+        self.assertTrue(self.send(old, 16)['reports_ready'])
+        interrupted = self.send(clean, 16, replace_day=True, fail_after_batches=1)
+        self.assertEqual((interrupted['status'], interrupted['completed_batches'],
+                          interrupted['removed']), ('failed', 1, 0))
+
+        day = date(2020, 7, 16)
+        self.assertFalse(self.send(old)['reports_ready'])
+        self.assertFalse(self.send(clean[:10], 16, replace_day=True)['reports_ready'])
+        for corrected in (False, True):
+            blocked = self.send(old, 16, corrected=corrected)
+            self.assertFalse(blocked['reports_ready'])
+            self.assertIn('--replace-day', blocked['error'])
+            self.assertIn(day, self.store.held_dates())
+
+        self.send(samples(17, 21, 400), 17)
+        self.assertEqual(self.send(samples(18, 21, 400), 18)['review_candidates'], 0)
+        fixed = self.send(clean, 16, replace_day=True)
+        self.assertEqual((fixed['removed'], fixed['reports_ready']), (1, True))
+        self.assertTrue(self.send(clean, 16)['reports_ready'])
+        self.assertEqual(self.send(samples(18, 21, 400), 18)['review_candidates'], 0)
+        self.assertEqual(float(self.decision(16)['mean_c']), 20)
+
+    def test_failed_replacement_publication_keeps_lock(self):
+        from app import audit
+        publish = audit.publish
+
+        def fail_ready(folder, record):
+            if record['reports_ready']:
+                raise OSError('cannot publish replacement')
+            publish(folder, record)
+
+        clean = samples(16)
+        self.send(clean, 16)
+        with patch('app.audit.publish', side_effect=fail_ready):
+            self.assertEqual(self.send(clean, 16, replace_day=True)['status'], 'failed')
+        self.assertFalse(self.send(clean, 16)['reports_ready'])
+        self.assertTrue(self.send(clean, 16, replace_day=True)['reports_ready'])

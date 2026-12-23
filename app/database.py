@@ -45,12 +45,15 @@ class MongoStore:
     def set_status(self, day, status, *, source=None, protect=False):
         fields = {'status': status}
         if protect:
-            fields['replaced'] = True  # Preserve this flag on all subsequent retries.
+            fields['replaced'] = True  # Keep blocking new keys after the replacement succeeds.
+            fields['replacement_pending'] = True
         update = {'$set': fields}
         if source:
             fields['pending_source'] = source
         else:
             update['$unset'] = {'pending_source': ''}
+            if status == 'approved':
+                update['$unset']['replacement_pending'] = ''
         self.deliveries.update_one({'_id': day.isoformat()}, update, upsert=True)
 
     def held_dates(self, end=None):

@@ -9,9 +9,11 @@ class MemoryStore:
         self.statuses = {}
         self.sources = {}
         self.replaced = set()
+        self.replacement_pending = set()
 
     def day_state(self, day):
         return dict(status=self.statuses.get(day), replaced=day in self.replaced,
+                    replacement_pending=day in self.replacement_pending,
                     pending_source=self.sources.get(day))
 
     def set_status(self, day, status, *, source=None, protect=False):
@@ -19,6 +21,9 @@ class MemoryStore:
         self.sources[day] = source
         if protect:
             self.replaced.add(day)
+            self.replacement_pending.add(day)
+        if status == 'approved':
+            self.replacement_pending.discard(day)
 
     def held_dates(self, end=None):
         return {day for day, status in self.statuses.items()
