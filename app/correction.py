@@ -4,7 +4,7 @@ from statistics import median
 
 from . import audit as audit_log
 from .config import REFERENCE, STATIONS
-from .coverage import Delivery, problems
+from .coverage import Delivery, problems, unusual_count
 from .validation import key
 
 
@@ -32,7 +32,8 @@ def checked_correction(store, rows, day, replace_day=False):
             removals.append({k: doc[k] for k in ('device', 'timestamp_us', 'measurements')})
 
     # Count reference readings in MongoDB without transferring the documents.
-    available = day >= REFERENCE[-1] and not any(
+    # A proposed reference day must also agree with days later in the period.
+    available = day >= REFERENCE[0] and not any(
         d != day and store.day_state(d).get('status') in ('hold', 'pending') for d in REFERENCE)
 
     for device in STATIONS:
@@ -42,11 +43,16 @@ def checked_correction(store, rows, day, replace_day=False):
             received = row['records'] if row else 0
             reference = [received if d == day else store.count_day(device, d) for d in REFERENCE]
         typical = median(reference) if reference and all(reference) else None
-        if removals and day > REFERENCE[-1] and typical is None:
-            raise ValueError('restore the reference counts before removing readings')
         errors = problems(row, typical)
         if errors:
             raise ValueError(f'correction for {device}: {", ".join(errors)}')
+        if day in REFERENCE:
+            if typical is None and replace_day:
+                raise ValueError('restore the other reference days before replacing this day')
+            if typical is not None and any(unusual_count(n, typical) for n in reference):
+                raise ValueError(f'correction for {device} invalidates another reference day')
+        elif removals and day > REFERENCE[-1] and typical is None:
+            raise ValueError('restore the reference counts before removing readings')
     return checked, removals
 
 

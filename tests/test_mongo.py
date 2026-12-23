@@ -80,7 +80,7 @@ class MongoIntegration(unittest.TestCase):
                 root = Path(temp)
                 source = root / 'fixture.csv'
                 records = [row(str(1594512000 + 5 * i)) for i in range(5)]
-                records.extend([records[0], row('1594512025', temp='bad'), row(temp='99', ts='1594512000')])
+                records.extend([records[0], row('1594512025', temp='bad'), row(temp='29', ts='1594512000')])
                 with source.open('w', newline='') as f:
                     writer = csv.DictWriter(f, fieldnames=list(row()))
                     writer.writeheader()

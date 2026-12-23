@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from .config import COUNT_TOLERANCE, REFERENCE, REVIEW_DAYS, TEMP_MIN_C, TEMP_MAX_C
+
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -21,6 +23,9 @@ def start(output, path, metrics, expected_date):
     folder.mkdir(parents=True)
     audit = dict(run_id=run_id, source=str(path), started_at=now(), status='running',
                  expected_date=expected_date.isoformat() if expected_date else None,
+                 reference_start=REFERENCE[0].isoformat(), reference_end=REFERENCE[-1].isoformat(),
+                 count_tolerance=COUNT_TOLERANCE, review_days=REVIEW_DAYS,
+                 temperature_range_c=[TEMP_MIN_C, TEMP_MAX_C], reference_ready=False,
                  fields=['device', 'ts', *metrics], rejection_reasons={}, source_rows=0, inserted=0, duplicates=0,
                  rejected=0, conflicts=0, corrected=0, removed=0, completed_batches=0, failed_batch=None,
                  pending_rows=0, database_connected=False, database_status_at_end='unknown',

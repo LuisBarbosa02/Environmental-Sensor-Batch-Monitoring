@@ -1,6 +1,8 @@
 """Check the required CSV fields and the prepared reading without changing either."""
 import math
 
+from .config import TEMP_MIN_C, TEMP_MAX_C
+
 
 def validate_fields(row):
     for field in ('device', 'ts', 'temp'):
@@ -22,6 +24,8 @@ def validate_reading(doc, expected_date=None, stations=None):
     temp = doc['measurements']['temp']
     if not math.isfinite(temp) or temp < -273.15:
         raise ValueError('invalid or out-of-range temp')
+    if not TEMP_MIN_C <= temp <= TEMP_MAX_C:
+        raise ValueError(f'temp outside sensor range [{TEMP_MIN_C:g}, {TEMP_MAX_C:g}] °C')
 
 
 def key(doc):

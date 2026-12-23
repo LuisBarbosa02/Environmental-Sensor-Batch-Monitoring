@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import audit as audit_log
 from .batch import write_batch
-from .config import STATIONS
+from .config import REFERENCE, STATIONS
 from .correction import checked_correction, remove_superseded
 from .coverage import Delivery
 from .preprocess import METRICS, records
@@ -49,7 +49,15 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
             if not replace_day and store.day_state(expected_date).get('replacement_pending'):
                 raise ValueError(f'{expected_date} has an unfinished replacement. '
                                  'Retry the confirmed daily file with --replace-day.')
-            store.set_status(expected_date, 'hold')
+            # A rejected proposal must not disable an approved reference day.
+            # A valid replacement acquires its protected hold after validation below.
+            if not (replace_day and expected_date in REFERENCE):
+                store.set_status(expected_date, 'hold')
+            if not path.is_file() or not path.stat().st_size:
+                audit['missing_delivery_periods'] = [
+                    dict(start=expected_date.isoformat(), end=expected_date.isoformat(), days=1)]
+                raise ValueError(f'Missing or empty delivery for {expected_date} UTC. '
+                                 'Check the path and request the file from the provider.')
         audit.update(inspect_source(path))
         audit_log.save(folder, audit)
         delivery = Delivery(expected_date)

@@ -654,6 +654,81 @@ class DailyWorkflow(unittest.TestCase):
         self.assertEqual({r['quality_status'] for r in rows}, {'not_assessed'})
         self.assertEqual(audit['assessed_records'], 903)
 
+    def test_rejected_reference_replacements_preserve_the_baseline(self):
+        from copy import deepcopy
+        before = deepcopy(self.store.docs)
+        for day in (13, 14, 15):
+            with self.subTest(day=day):
+                result = self.send(samples(day, 22, 25), day, replace_day=True)
+                self.assertEqual(result['status'], 'failed')
+                self.assertIn('unusual count', result['error'])
+                self.assertFalse(result['reports_ready'])
+                self.assertEqual((result['inserted'], result['removed'], result['corrected']), (0, 0, 0))
+                self.assertEqual(before, self.store.docs)
+                self.assertFalse(self.store.held_dates())
+        self.assertTrue(self.send(samples(16, 21), 16)['reports_ready'])
+        self.assertEqual(float(self.decision(16)['reference_c']), 20)
+
+    def test_changed_median_must_keep_every_reference_day_valid(self):
+        # 92, 103 and 109 have median 103. The first day is now below 90%.
+        result = self.send(samples(14, 20, 103), 14, replace_day=True)
+        self.assertIn('invalidates another reference day', result['error'])
+        self.assertEqual(self.store.count(), 903)
+        self.assertTrue(self.send(samples(14, 20, 101), 14, replace_day=True)['reports_ready'])
+
+    def test_reference_replacement_waits_for_other_reference_days(self):
+        self.store = MemoryStore()
+        self.send(samples(13) + samples(14))
+        self.assertFalse(self.send(samples(13, 21, 99), 13, replace_day=True)['reports_ready'])
+        self.assertEqual(self.store.count(), 600)
+        self.send(samples(15), 15)
+        self.store.set_status(date(2020, 7, 15), 'hold')
+        self.assertFalse(self.send(samples(13, 21, 99), 13, replace_day=True)['reports_ready'])
+        self.assertEqual(self.store.count(), 900)
+        self.send(samples(15), 15)
+        self.assertTrue(self.send(samples(13, 21, 99), 13, replace_day=True)['reports_ready'])
+
+    def test_sustained_impossible_temperature_never_triggers_a_review(self):
+        for day in (16, 17, 18):
+            result = self.send(samples(day, 999), day)
+            self.assertFalse(result['reports_ready'])
+            self.assertEqual((result['inserted'], result['rejected'], result['review_candidates']), (0, 300, 0))
+            self.assertIn('sensor range', next(iter(result['rejection_reasons'])))
+        self.assertEqual(self.store.count(), 903)
+        for day in (16, 17, 18):
+            recovered = self.send(samples(day, 21), day)
+        self.assertEqual(recovered['review_candidates'], 3)
+
+    def test_reference_readiness_is_separate_from_delivery_success(self):
+        self.store = MemoryStore()
+        partial = self.send(samples(13) + samples(15))
+        self.assertTrue(partial['reports_ready'])
+        self.assertFalse(partial['reference_ready'])
+        self.assertEqual((partial['reference_start'], partial['reference_end']), ('2020-07-13', '2020-07-15'))
+        self.assertEqual((partial['count_tolerance'], partial['review_days']), (0.1, 3))
+        self.assertEqual(partial['temperature_range_c'], [-40, 80])
+        self.send(samples(14), 14)
+        self.assertTrue(self.send(samples(16), 16)['reference_ready'])
+        self.assertFalse(self.send(samples(15)[100:], 15)['reference_ready'])
+
+    def test_missing_or_empty_daily_file_has_a_fresh_failure_audit(self):
+        # Even a file named like the bundled archive must not trigger a download.
+        path = self.root / 'iot_telemetry_data.csv'
+        day = date(2020, 7, 16)
+        with patch.dict('os.environ', DOWNLOAD_DATA_IF_MISSING='1'), patch('app.source.download_source') as get:
+            for content in (None, ''):
+                if content is not None:
+                    path.write_text(content)
+                audit, _ = run_import(self.store, path, self.root, expected_date=day)
+                pointer = json.loads((self.root / 'latest_run.json').read_text())
+                self.assertEqual(pointer['run_id'], audit['run_id'])
+                self.assertEqual(pointer['status'], 'failed')
+                self.assertFalse(pointer['reports_ready'])
+                self.assertIn('request the file', audit['error'])
+                self.assertEqual(audit['missing_delivery_periods'][0]['start'], day.isoformat())
+            get.assert_not_called()
+        self.assertTrue(self.send(samples(16), 16)['reports_ready'])
+
     def test_reference_correction_changes_an_existing_streak(self):
         self.send(samples(16, 21) + samples(17, 21) + samples(18, 21))
         self.assertEqual(self.decision(18)['decision'], 'review readings')

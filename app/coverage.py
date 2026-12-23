@@ -39,13 +39,17 @@ def missing_delivery_periods(summary, expected_date):
     return gaps
 
 
+def unusual_count(count, typical):
+    return abs(count - typical) > typical * COUNT_TOLERANCE
+
+
 def problems(row, typical=None):
     if not row:
         return ['missing station']
     reasons = []
     if row['hours_covered'] != 24:
         reasons.append('missing hours')
-    if typical is not None and abs(row['records'] - typical) > typical * COUNT_TOLERANCE:
+    if typical is not None and unusual_count(row['records'], typical):
         reasons.append('unusual count')
     return reasons
 

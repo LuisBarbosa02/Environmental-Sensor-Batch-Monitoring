@@ -121,7 +121,12 @@ def generate_reports(store, folder, delivery, metrics, held_dates, stored, *, th
     earlier = sum(r['records'] for r in summary.values()) - reported
     if reported + earlier + later_records != stored:
         raise RuntimeError('report count does not match database')
-    return dict(reported_records=reported, earlier_records_excluded=earlier,
+    # A mixed archive can contain eligible dates without a complete baseline.
+    reference_end = temperature.REFERENCE[-1].isoformat()
+    ready_stations = {row['device'] for row in decisions
+                      if row['date_utc'] == reference_end and row['reference_c'] is not None}
+    reference_ready = excluded.isdisjoint(temperature.REFERENCE) and ready_stations == set(temperature.STATIONS)
+    return dict(reference_ready=reference_ready, reported_records=reported, earlier_records_excluded=earlier,
                 assessed_records=sum(row['records'] for (_, day), row in daily.items() if day not in excluded),
                 later_records_excluded=later_records, device_days=len(daily),
                 devices=len(sampling), quality_flags=n_flags,

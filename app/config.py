@@ -18,6 +18,10 @@ REFERENCE_END = date.fromisoformat(os.getenv('REFERENCE_END', '2020-07-15'))
 COUNT_TOLERANCE = 0.10
 REVIEW_DAYS = 3
 
+# Simulated DHT22 limits in °C. Verify the instrument range before deployment.
+TEMP_MIN_C = -40.0
+TEMP_MAX_C = 80.0
+
 
 def reference_dates(start, end):
     if end < start:

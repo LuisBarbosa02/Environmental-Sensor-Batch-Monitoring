@@ -52,6 +52,8 @@ def main():
         parser.error('use 1 to 63 letters, numbers, underscores or hyphens for --database')
     if (args.corrected or args.replace_day) and (args.expected_date is None or args.csv is None):
         parser.error('a correction or replacement requires --csv and --expected-date')
+    if args.expected_date and not args.full_history and args.csv is None:
+        parser.error('a daily import requires --csv and --expected-date')
     if args.full_history and (args.csv is not None or args.fail_after_batches is not None):
         parser.error('--full-history cannot import a CSV or simulate a batch failure')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s | %(levelname)s | %(message)s')

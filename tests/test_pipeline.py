@@ -23,7 +23,13 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(d['timestamp'].tzinfo, timezone.utc)
         self.assertEqual(d["measurements"], {"temp": 22.0})
         self.assertEqual(parse_row(row(temp='0'))['measurements']['temp'], 0.0)
-        self.assertEqual(parse_row(row(temp='-273.15'))['measurements']['temp'], -273.15)
+
+    def test_sensor_limits_are_inclusive(self):
+        for temp in (-40, 0, 80):
+            self.assertEqual(parse_row(row(temp=str(temp)))['measurements']['temp'], temp)
+        for temp in (-273.15, -40.01, 80.01, 999):
+            with self.subTest(temp=temp), self.assertRaisesRegex(ValueError, 'sensor range'):
+                parse_row(row(temp=str(temp)))
 
     def test_invalid_records(self):
         for changed in [dict(ts='bad'), dict(ts='NaN'), dict(ts='Infinity'), dict(ts='1e900'),
@@ -49,6 +55,14 @@ class ValidationTests(unittest.TestCase):
 
 
 class DatabaseSelectionTests(unittest.TestCase):
+    def test_daily_import_must_name_its_file(self):
+        with patch('sys.argv', ['app.main', '--expected-date', '2020-07-19']), \
+                patch('sys.stderr'), patch('app.main.MongoStore') as store:
+            with self.assertRaises(SystemExit) as exit_code:
+                main()
+            self.assertEqual(exit_code.exception.code, 2)
+            store.assert_not_called()
+
     def test_default_and_separate_experiment(self):
         for args, name, folder in [([], DATABASE, REPORT_DIR),
                                    (['--database', 'experiment'], 'experiment', REPORT_DIR / 'experiment')]:
@@ -80,7 +94,7 @@ class PipelineTests(unittest.TestCase):
         return run_import(self.store, self.source, self.root / 'reports', batch_size=2, **kwargs)
 
     def test_duplicate_conflict_invalid_and_retry(self):
-        self.write([row(), row(), row(temp='99'), row('1594512005', temp='-300'), row('1594512010')])
+        self.write([row(), row(), row(temp='29'), row('1594512005', temp='-300'), row('1594512010')])
         a, folder = self.run_batch()
         self.assertEqual((a['status'], a['source_rows'], a['inserted'], a['duplicates'], a['rejected'], a['conflicts']),
                          ('completed', 5, 2, 1, 2, 1))
