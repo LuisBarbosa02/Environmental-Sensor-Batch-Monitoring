@@ -90,6 +90,8 @@ Daily reports include history through the expected UTC date. MongoDB counts late
 1. Open `temperature_review.csv` in the approved run folder. Filter for `review readings`. This flags three consecutive valid days above the station’s average daily temperature for 13–15 July.
 2. Check `quality_flags.csv` and nearby readings in `readings.csv` for sensor errors before recommending a visit.
 
+Only eligible days contribute to quality checks. Held readings remain visible in `readings.csv`. When the interquartile range is zero, the system flags an isolated change if both neighbours match the common temperature. Flagged readings remain in the daily mean.
+
 On 19 July, station `00:0f:00:70:91:0a` triggered a review at just **0.023 °C above its reference**. Check sensor precision before acting. Real assessments require local seasonal averages.
 
 ## Tests and shutdown

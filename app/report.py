@@ -1,10 +1,10 @@
 """Write detailed readings and station summaries from the stored documents."""
 import csv
-from collections import defaultdict
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from itertools import groupby
 from statistics import fmean
+from tempfile import TemporaryFile
 
 from . import quality, temperature
 from .coverage import delivery_holds, missing_delivery_periods
@@ -19,67 +19,90 @@ def writer(path, fields):
         yield table
 
 
-def station_summary(device, docs, metrics, readings, flags, held_dates):
-    # Keep diagnostic rows visible, but exclude unresolved days from quality thresholds.
-    eligible = [d for d in docs if d['timestamp'].date() not in held_dates] if held_dates else docs
-    rates = quality.sampling(device, eligible)
-    limits = quality.limits_for(eligible, metrics)
-    daily = {}
-    previous = None
-    n_flags = 0
-    for doc in docs:
-        # The BSON date alone has millisecond precision. Use the original microsecond key.
-        stamp = EPOCH + timedelta(microseconds=doc['timestamp_us'])
-        iso = stamp.isoformat(timespec='microseconds')
-        day = stamp.date()
-        if day not in daily:
-            daily[day] = dict(device=device, date_utc=day.isoformat(), records=0, hours=set(),
-                              flagged_readings=0, suspected_gaps=0, dense_intervals=0,
-                              values=defaultdict(list))
-        group = daily[day]
-        group['records'] += 1
-        group['hours'].add(stamp.hour)
-        for field in metrics:
-            if field in doc['measurements']:
-                group['values'][field].append(doc['measurements'][field])
-        found = list(quality.flags_for(doc, metrics, limits, previous, rates))
-        for kind, metric, value, detail in found:
-            flags.writerow(dict(device=device, timestamp_utc=iso, type=kind, metric=metric,
-                                value=value, detail=detail))
-            group['suspected_gaps'] += kind == 'suspected_gap'
-            group['dense_intervals'] += kind == 'dense_interval'
-        group['flagged_readings'] += bool(found)
-        n_flags += len(found)
-        previous = doc['timestamp_us']
-        readings.writerow(dict(device=device, timestamp_utc=iso, needs_review=bool(found),
-                               **{m: doc['measurements'].get(m, '') for m in metrics}))
-    for row in daily.values():
-        row['hours_covered'] = len(row.pop('hours'))
-        values = row.pop('values')
-        for field in metrics:
-            series = values[field]
+def summarize(docs, metrics, buffer):
+    """Read MongoDB once. Save the selected values temporarily until coverage is known."""
+    summary = {}
+    cache = csv.writer(buffer)
+    for (device, day), group in groupby(docs, key=lambda d: (d['device'], d['timestamp'].date())):
+        values = {field: [] for field in metrics}
+        hours = set()
+        count = 0
+        for doc in group:
+            count += 1
+            hours.add(doc['timestamp'].hour)
+            measurements = doc['measurements']
+            cache.writerow([device, doc['timestamp_us'], *(measurements.get(m) for m in metrics)])
+            for field in metrics:
+                if field in measurements:
+                    values[field].append(measurements[field])
+        row = dict(device=device, date_utc=day.isoformat(), records=count, hours_covered=len(hours),
+                   flagged_readings=0, suspected_gaps=0, dense_intervals=0)
+        for field, series in values.items():
             row[field + '_count'] = len(series)
             for name, operation in [('min', min), ('mean', fmean), ('max', max)]:
                 row[field + '_' + name] = operation(series) if series else None
-    return daily, rates, n_flags
+        summary[device, day] = row
+    return summary
+
+
+def buffered_readings(buffer, metrics):
+    buffer.seek(0)
+    for device, timestamp, *values in csv.reader(buffer):
+        us = int(timestamp)
+        yield dict(device=device, timestamp_us=us, timestamp=EPOCH + timedelta(microseconds=us),
+                   measurements={m: float(v) for m, v in zip(metrics, values) if v})
+
+
+def coverage_review(store, summary, supplied, target, held_dates):
+    """Finalize coverage before deriving any station's sampling or temperature limits."""
+    decisions = temperature.review(summary, supplied, target, held_dates)
+    if target is None:
+        affected = temperature.archive_coverage_holds(decisions, supplied) - held_dates
+        for day in affected:
+            store.set_status(day, 'hold')
+        if affected:
+            decisions = temperature.review(summary, supplied, target, held_dates | affected)
+    holds, held = delivery_holds(decisions, supplied, target)
+    if target is not None and held:
+        temperature.withhold_day(decisions, target)
+    return decisions, holds, held
+
+
+def write_quality(folder, buffer, metrics, summary, excluded):
+    fields = ('device', 'timestamp_utc', *metrics, 'needs_review')
+    flag_fields = ('device', 'timestamp_utc', 'type', 'metric', 'value', 'detail')
+    sampling = []
+    n_flags = 0
+    with writer(folder / 'readings.csv', fields) as readings, writer(folder / 'quality_flags.csv', flag_fields) as flags:
+        for device, group in groupby(buffered_readings(buffer, metrics), key=lambda d: d['device']):
+            docs = list(group)
+            rates, limits = quality.thresholds(device, docs, metrics, excluded)
+            sampling.append(rates)
+            for doc, found in quality.checks(docs, metrics, excluded, rates, limits):
+                stamp = doc['timestamp']
+                iso = stamp.isoformat(timespec='microseconds')
+                row = summary[device, stamp.date()]
+                for kind, metric, value, detail in found:
+                    flags.writerow(dict(device=device, timestamp_utc=iso, type=kind, metric=metric,
+                                        value=value, detail=detail))
+                    row['suspected_gaps'] += kind == 'suspected_gap'
+                    row['dense_intervals'] += kind == 'dense_interval'
+                row['flagged_readings'] += bool(found)
+                n_flags += len(found)
+                readings.writerow(dict(device=device, timestamp_utc=iso, needs_review=bool(found),
+                                       **{m: doc['measurements'].get(m, '') for m in metrics}))
+    return sampling, n_flags
 
 
 def generate_reports(store, folder, delivery, metrics, held_dates):
     target = delivery.expected_date
     later_records = store.count_after(target) if target else 0
     supplied = delivery.summarize()
-    summary, sampling = {}, []
-    n_flags = 0
-    fields = ('device', 'timestamp_utc', *metrics, 'needs_review')
-    flag_fields = ('device', 'timestamp_utc', 'type', 'metric', 'value', 'detail')
-    with writer(folder / 'readings.csv', fields) as readings, writer(folder / 'quality_flags.csv', flag_fields) as flags:
-        # MongoStore returns device/time order. Process one station at a time.
-        for device, group in groupby(store.readings(end=target), key=lambda d: d['device']):
-            docs = list(group)
-            daily, rates, count = station_summary(device, docs, metrics, readings, flags, held_dates)
-            sampling.append(rates)
-            summary.update({(device, day): row for day, row in daily.items()})
-            n_flags += count
+    with TemporaryFile(mode='w+', dir=folder, encoding='utf-8', newline='') as buffer:
+        summary = summarize(store.readings(end=target), metrics, buffer)
+        decisions, holds, held = coverage_review(store, summary, supplied, target, held_dates)
+        excluded = held_dates | {date.fromisoformat(row['date_utc']) for row in holds}
+        sampling, n_flags = write_quality(folder, buffer, metrics, summary, excluded)
     daily_fields = ['device', 'date_utc', 'records', 'hours_covered', 'flagged_readings',
                     'suspected_gaps', 'dense_intervals']
     daily_fields.extend(f'{m}_{s}' for m in metrics for s in ('count', 'min', 'mean', 'max'))
@@ -87,18 +110,6 @@ def generate_reports(store, folder, delivery, metrics, held_dates):
         table.writerows(summary.values())
     with writer(folder / 'sampling_summary.csv', quality.SAMPLING_FIELDS) as table:
         table.writerows(sampling)
-    decisions = temperature.review(summary, supplied, target, held_dates)
-    if target is None:
-        # Do not let old data conceal incomplete station coverage in the new archive.
-        affected = temperature.archive_coverage_holds(decisions, supplied) - held_dates
-        for day in affected:
-            store.set_status(day, 'hold')
-        if affected:
-            decisions = temperature.review(summary, supplied, target, held_dates | affected)
-    # Keep the station-specific causes in the audit before withholding the whole day.
-    holds, held = delivery_holds(decisions, supplied, target)
-    if target is not None and held:
-        temperature.withhold_day(decisions, target)
     with writer(folder / 'temperature_review.csv', temperature.COLUMNS) as table:
         table.writerows(decisions)
     gap_source = supplied if target is None else summary

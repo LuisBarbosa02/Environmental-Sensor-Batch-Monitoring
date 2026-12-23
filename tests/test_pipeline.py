@@ -12,7 +12,7 @@ from app.preprocess import parse_row
 from app.validation import key, validate_reading
 from app.importer import run_import
 from app.main import main
-from app.config import DATABASE, MONGO_URI, REPORT_DIR
+from app.config import DATABASE, MONGO_URI, REPORT_DIR, STATIONS
 from tests.support import MemoryStore, row
 
 
@@ -111,16 +111,34 @@ class PipelineTests(unittest.TestCase):
         b, _ = self.run_batch()
         self.assertEqual((b['inserted'], b['duplicates'], self.store.count()), (4, 1, 5))
 
-    def test_report_accuracy_and_gaps(self):
+    def test_held_readings_are_preserved_without_setting_thresholds(self):
         self.write([row(str(1594512000 + i), temp=str(20 + n)) for n, i in enumerate([0, 5, 10, 15, 100])])
         a, folder = self.run_batch()
         with (folder / 'daily_summary.csv').open() as f:
             summary = list(csv.DictReader(f))
         self.assertEqual(a['reported_records'], 5)
         self.assertEqual(float(summary[0]['temp_mean']), 22)
+        self.assertFalse(a['reports_ready'])
+        self.assertEqual(int(summary[0]['suspected_gaps']), 0)
+        with (folder / 'sampling_summary.csv').open() as f:
+            station = next(csv.DictReader(f))
+            self.assertEqual((station['records'], station['observed_median_interval_s']), ('0', ''))
+
+    def test_report_accuracy_and_gaps(self):
+        # One missing stretch, but every station still covers all 24 hours.
+        self.write([row(str(1594512000 + 600 * i), device=device)
+                    for device in STATIONS for i in range(144)
+                    if device != STATIONS[0] or i not in range(1, 6)])
+        audit, folder = run_import(self.store, self.source, self.root / 'reports')
+        self.assertTrue(audit['reports_ready'])
+        self.assertEqual(audit['reported_records'], 144 * len(STATIONS) - 5)
+        with (folder / 'daily_summary.csv').open() as f:
+            summary = list(csv.DictReader(f))
+        self.assertEqual(float(summary[0]['temp_mean']), 22)
         self.assertEqual(int(summary[0]['suspected_gaps']), 1)
         with (folder / 'quality_flags.csv').open() as f:
-            self.assertTrue(any(x['type'] == 'suspected_gap' for x in csv.DictReader(f)))
+            gap, = csv.DictReader(f)
+        self.assertEqual((gap['type'], float(gap['value'])), ('suspected_gap', 3600))
 
     def test_report_failure_and_recovery(self):
         self.write([row()])

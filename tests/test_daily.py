@@ -496,3 +496,57 @@ class DailyWorkflow(unittest.TestCase):
         self.assertEqual(audit['review_candidates'], 3)
         self.assertEqual(self.decision(18)['decision'], 'review readings')
         self.assertEqual(self.decision(18)['consecutive_days'], '3')
+
+    def test_held_archive_day_cannot_change_quality_limits_on_retry(self):
+        self.store = MemoryStore()
+        archive = samples(13) + samples(14) + samples(15) + samples(16, 80, 600)
+        first = self.send(archive)
+        retry = self.send(archive)
+        self.assertTrue(first['reports_ready'] and retry['reports_ready'])
+        for name in ('sampling_summary', 'quality_flags', 'readings', 'daily_summary'):
+            before = self.root / first['run_id'] / (name + '.csv')
+            after = self.root / retry['run_id'] / (name + '.csv')
+            self.assertEqual(before.read_bytes(), after.read_bytes(), name)
+        with (self.root / first['run_id'] / 'sampling_summary.csv').open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 3)
+        for station in rows:
+            self.assertEqual(int(station['records']), 300)
+            self.assertEqual(float(station['observed_median_interval_s']), 864)
+        with (self.root / first['run_id'] / 'quality_flags.csv').open() as stream:
+            self.assertFalse(any(r['timestamp_utc'][:10] <= '2020-07-15' for r in csv.DictReader(stream)))
+
+    def test_held_daily_file_does_not_affect_other_stations(self):
+        bad = samples(16, 80, 600)[600:]
+        result = self.send(bad, 16)
+        self.assertFalse(result['reports_ready'])
+        with (self.root / result['run_id'] / 'sampling_summary.csv').open() as stream:
+            self.assertEqual([int(r['records']) for r in csv.DictReader(stream)], [301] * 3)
+
+    def test_flat_temperature_spike_is_flagged_and_preserved(self):
+        self.store = MemoryStore()
+        data = samples(13) + samples(14) + samples(15)
+        device, stamp, _ = data[50]
+        data[50] = (device, stamp, 80)
+        result = self.send(data)
+        self.assertTrue(result['reports_ready'])
+        self.assertEqual(self.store.docs[device, stamp * 1_000_000]['measurements']['temp'], 80)
+        self.assertEqual(float(self.decision(13)['mean_c']), 20.6)
+        folder = self.root / result['run_id']
+        with (folder / 'quality_flags.csv').open() as stream:
+            warnings = list(csv.DictReader(stream))
+        self.assertEqual([(w['device'], w['type'], float(w['value'])) for w in warnings],
+                         [(device, 'isolated_temperature_change', 80)])
+        with (folder / 'readings.csv').open() as stream:
+            marked = [r for r in csv.DictReader(stream) if r['needs_review'] == 'True']
+        self.assertEqual([r['timestamp_utc'] for r in marked], [warnings[0]['timestamp_utc']])
+
+    def test_flat_temperature_fallback_distinguishes_dip_and_sustained_change(self):
+        self.store = MemoryStore()
+        data = samples(13) + samples(14) + samples(15)
+        for i in (20, 40, 41, 42):
+            data[i] = (*data[i][:2], 10)
+        result = self.send(data)
+        with (self.root / result['run_id'] / 'quality_flags.csv').open() as stream:
+            warnings = list(csv.DictReader(stream))
+        self.assertEqual([w['type'] for w in warnings], ['isolated_temperature_change'])
