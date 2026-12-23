@@ -10,13 +10,14 @@ from .config import STATIONS
 from .correction import checked_correction, remove_superseded
 from .coverage import Delivery
 from .preprocess import METRICS, records
+from .recovery import Recovery
 from .report import generate_reports
 from .source import inspect_source
 
 LOG = logging.getLogger(__name__)
 
 
-def load_batches(store, rows, folder, audit, batch_size, fail_after, delivery):
+def load_batches(store, rows, folder, audit, batch_size, fail_after, delivery, recovery):
     with (folder / 'rejected_rows.csv').open('w', encoding='utf-8', newline='') as output:
         rejects = csv.writer(output)
         rejects.writerow(['source_row', 'reason', 'selected_fields_json'])
@@ -26,7 +27,7 @@ def load_batches(store, rows, folder, audit, batch_size, fail_after, delivery):
             audit['failed_batch'] = number
             if fail_after is not None and audit['completed_batches'] >= fail_after:
                 raise RuntimeError('controlled interruption for testing')
-            write_batch(store, batch, rejects, audit, delivery)
+            write_batch(store, batch, rejects, audit, delivery, recovery)
             output.flush()
             audit.update(completed_batches=number, pending_rows=0, failed_batch=None)
             audit_log.save(folder, audit)
@@ -49,12 +50,15 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
         audit.update(inspect_source(path))
         audit_log.save(folder, audit)
         delivery = Delivery(expected_date)
+        recovery = Recovery(store, audit)
         rows = records(path, expected_date, stations=STATIONS)
         try:
             source, removals = rows, []
             if audit['correction_mode']:
                 source, removals = checked_correction(store, rows, expected_date, replace_day)
-            load_batches(store, source, folder, audit, batch_size, fail_after_batches, delivery)
+                if replace_day:
+                    store.set_status(expected_date, 'hold', protect=True)
+            load_batches(store, source, folder, audit, batch_size, fail_after_batches, delivery, recovery)
         finally:
             rows.close()
         if removals:
@@ -62,7 +66,7 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
                 raise RuntimeError('incomplete replacement, no readings removed')
             remove_superseded(store, removals, folder, audit, batch_size)
         audit_log.reconcile(audit, store.count())
-        held = store.held_dates()
+        held = store.held_dates(end=expected_date) - recovery.pending
         if expected_date and not audit['rejected']:
             held.discard(expected_date)  # Assess this retry on its own merits.
         audit.update(generate_reports(store, folder, delivery, METRICS, held))
@@ -71,12 +75,14 @@ def run_import(store, path, output, batch_size=1000, fail_after_batches=None,
         store.ping()
         # An archive can contain held dates. A single delivery requires all its stations.
         ready = not audit['rejected'] and not audit['delivery_held']
-        if ready and expected_date:
-            store.set_status(expected_date, 'approved')
         audit.update(status='completed', reports_ready=ready, database_status_at_end='reachable')
+        recovery.release(expected_date, ready, folder, audit)
     except (Exception, KeyboardInterrupt) as exc:
         audit_log.fail(audit, exc, store)
         LOG.error('Import failed: %s', exc)
-    finally:
-        audit_log.finish(folder, audit)
+        try:
+            audit_log.finish(folder, audit)
+            audit_log.publish(folder, audit)
+        except OSError as error:
+            LOG.error('Could not save the failure audit: %s', error)
     return audit, folder

@@ -302,3 +302,99 @@ class DailyWorkflow(unittest.TestCase):
         self.send(samples(17, 21), 17)
         self.assertEqual(self.send(samples(18, 21), 18)['missing_delivery_periods'], [])
         self.assertEqual(self.decision(18)['consecutive_days'], '3')
+
+    def test_replaced_day_rejects_old_daily_and_archive_files(self):
+        clean = samples(16)
+        device, stamp, _ = clean[0]
+        old = clean + [(device, stamp + 1, 25)]
+        self.send(old, 16)
+        self.assertEqual(self.send(clean, 16, replace_day=True)['removed'], 1)
+        for expected in (16, None):
+            result = self.send(old, expected)
+            self.assertEqual((result['inserted'], result['rejected'], result['reports_ready']),
+                             (0, 1, False))
+            self.assertNotIn((device, (stamp + 1) * 1_000_000), self.store.docs)
+            self.assertTrue(self.send(clean, 16)['reports_ready'])
+        self.send(samples(17, 21), 17)
+        self.assertEqual(self.send(samples(18, 21), 18)['review_candidates'], 0)
+        # A later confirmed file can still add a reading.
+        self.assertEqual(self.send(old, 16, corrected=True)['inserted'], 1)
+
+    def test_partial_archive_cannot_start_streak(self):
+        first = samples(16, 20.1)
+        late = [(d, first[0][1] + i * 3600 + 1, 15) for d in STATIONS for i in range(1, 6)]
+        archive = first + late + samples(17, 21)
+        day = date(2020, 7, 16)
+        failed = self.send(archive, batch_size=300, fail_after_batches=1)
+        self.assertEqual((failed['status'], failed['inserted']), ('failed', 300))
+        self.assertIn(day, self.store.held_dates())
+        self.assertFalse(self.send(first)['reports_ready'])  # Different file cannot clear pending.
+        self.send(samples(17, 21), 17)
+        self.assertEqual(self.send(samples(18, 21), 18)['review_candidates'], 0)
+        self.assertIn('unresolved delivery', self.decision(16)['decision'])
+        retry = self.send(archive)
+        self.assertEqual((retry['inserted'], retry['review_candidates']), (15, 0))
+        self.assertNotIn(day, self.store.held_dates())
+
+    def test_archive_retry_after_final_audit_failure(self):
+        archive = samples(16, 21) + samples(17, 21)
+        with patch('app.audit.finish', side_effect=OSError('disk full')):
+            failed = self.send(archive)
+        self.assertEqual((failed['status'], failed['reports_ready']), ('failed', False))
+        self.assertEqual(self.store.held_dates(), {date(2020, 7, d) for d in (16, 17)})
+        self.assertFalse(json.loads((self.root / 'latest_run.json').read_text())['reports_ready'])
+        retry = self.send(archive)
+        self.assertEqual((retry['inserted'], retry['reports_ready']), (0, True))
+        self.assertFalse(self.store.held_dates())
+
+    def test_daily_audit_and_publication_failures(self):
+        from app import audit
+        publish = audit.publish
+
+        def fail_ready(folder, record):
+            if record['reports_ready']:
+                raise OSError('cannot publish')
+            publish(folder, record)
+
+        for name, error in [('finish', OSError('disk full')), ('publish', fail_ready)]:
+            with self.subTest(name=name), patch('app.audit.' + name, side_effect=error):
+                failure = self.send(samples(16), 16)
+                self.assertEqual((failure['status'], failure['reports_ready']), ('failed', False))
+                self.assertIn(date(2020, 7, 16), self.store.held_dates())
+                self.assertFalse(json.loads((self.root / 'latest_run.json').read_text())['reports_ready'])
+            self.assertTrue(self.send(samples(16), 16)['reports_ready'])
+
+    def test_correction_and_report_request_separate_date_ranges(self):
+        from unittest.mock import call
+        day = date(2020, 7, 16)
+        self.send(samples(16), 16)
+        self.send(samples(17), 17)
+        with patch.object(self.store, 'readings', wraps=self.store.readings) as reads, \
+             patch.object(self.store, 'count_day', wraps=self.store.count_day) as counts:
+            result = self.send(samples(16, 22), 16, corrected=True)
+        self.assertEqual((result['corrected'], result['later_records_excluded']), (300, 300))
+        self.assertEqual(reads.call_args_list, [call(start=day, end=day), call(end=day)])
+        self.assertEqual(counts.call_args_list, [call(device, date(2020, 7, d))
+                                                 for device in STATIONS for d in (13, 14, 15)])
+
+    def test_approval_failure_leaves_daily_report_unpublished(self):
+        save = self.store.set_status
+
+        def fail_approval(day, status, **kwargs):
+            if status == 'approved':
+                raise ConnectionError('approval failed')
+            save(day, status, **kwargs)
+
+        with patch.object(self.store, 'set_status', side_effect=fail_approval):
+            result = self.send(samples(16), 16)
+        self.assertEqual(result['status'], 'failed')
+        self.assertIn(date(2020, 7, 16), self.store.held_dates())
+        for path in (self.root / 'latest_run.json', self.root / result['run_id'] / 'import_audit.json'):
+            self.assertFalse(json.loads(path.read_text())['reports_ready'])
+
+    def test_clean_archive_cannot_clear_a_conflict(self):
+        data = samples(16)
+        self.send(data + [(*data[0][:2], 25)])
+        self.assertFalse(self.send(data)['reports_ready'])
+        self.assertIn(date(2020, 7, 16), self.store.held_dates())
+        self.assertTrue(self.send(data, 16)['reports_ready'])

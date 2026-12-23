@@ -3,7 +3,27 @@ MongoDB access through PyMongo.
 """
 from datetime import date
 
+from .config import STATIONS
 from .validation import key
+
+READING_INDEX = [('device', 1), ('timestamp_us', 1)]
+DAY_US = 86_400_000_000
+
+
+def midnight_us(day):
+    return (day - date(1970, 1, 1)).days * DAY_US
+
+
+def date_filter(start=None, end=None, device=None):
+    """Include both UTC dates, using the index's exact integer microseconds."""
+    bounds = {}
+    if start is not None:
+        bounds['$gte'] = midnight_us(start)
+    if end is not None:
+        bounds['$lt'] = midnight_us(end) + DAY_US
+    if not bounds:
+        return {}
+    return {'device': device if device else {'$in': list(STATIONS)}, 'timestamp_us': bounds}
 
 
 class MongoStore:
@@ -19,20 +39,38 @@ class MongoStore:
         self.deliveries = self.client[database].get_collection(
             'delivery_status', write_concern=self.collection.write_concern)
 
-    def set_status(self, day, status):
-        self.deliveries.update_one({'_id': day.isoformat()}, {'$set': {'status': status}}, upsert=True)
+    def day_state(self, day):
+        return self.deliveries.find_one({'_id': day.isoformat()}) or {}
 
-    def held_dates(self):
+    def set_status(self, day, status, *, source=None, protect=False):
+        fields = {'status': status}
+        if protect:
+            fields['replaced'] = True  # Preserve this flag on all subsequent retries.
+        update = {'$set': fields}
+        if source:
+            fields['pending_source'] = source
+        else:
+            update['$unset'] = {'pending_source': ''}
+        self.deliveries.update_one({'_id': day.isoformat()}, update, upsert=True)
+
+    def held_dates(self, end=None):
+        query = {'status': {'$in': ['hold', 'pending']}}
+        if end is not None:
+            query['_id'] = {'$lte': end.isoformat()}
         return {date.fromisoformat(item['_id'])
-                for item in self.deliveries.find({'status': 'hold'}, {'_id': 1})}
+                for item in self.deliveries.find(query, {'_id': 1})}
 
     def ping(self):
         self.client.admin.command('ping')
 
     def setup(self):
         self.ping()
-        self.collection.create_index([('device', 1), ('timestamp_us', 1)], unique=True)
-        self.collection.create_index([('device', 1), ('timestamp', 1)])
+        self.collection.create_index(READING_INDEX, unique=True)
+        # Retire only the plain secondary index created by the previous version.
+        name = 'device_1_timestamp_1'
+        old = self.collection.index_information().get(name, {})
+        if old.get('key') == [('device', 1), ('timestamp', 1)] and set(old) <= {'key', 'v', 'ns'}:
+            self.collection.drop_index(name)
 
     def existing(self, keys):
         groups = {}
@@ -54,7 +92,16 @@ class MongoStore:
         return result.upserted_count
 
     def count(self):
-        return self.collection.count_documents({})
+        return self.collection.count_documents({}, hint='_id_')
+
+    def count_day(self, device, day):
+        return self.collection.count_documents(date_filter(day, day, device))
+
+    def count_after(self, day):
+        return self.collection.count_documents({
+            'device': {'$in': list(STATIONS)},
+            'timestamp_us': {'$gte': midnight_us(day) + DAY_US},
+        })
 
     def correct(self, changes):
         """Update the validated fields only if the stored measurements are unchanged."""
@@ -73,8 +120,9 @@ class MongoStore:
         # Each filter includes the device, exact UTC microsecond and original values.
         return self.collection.bulk_write([DeleteOne(row) for row in readings], ordered=True).deleted_count
 
-    def readings(self):
-        return self.collection.find({}, {'_id': 0}).sort([('device', 1), ('timestamp_us', 1)])
+    def readings(self, start=None, end=None):
+        query = date_filter(start, end)
+        return self.collection.find(query, {'_id': 0}).sort(READING_INDEX)
 
     def close(self):
         self.client.close()

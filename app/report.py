@@ -66,7 +66,7 @@ def station_summary(device, docs, metrics, readings, flags, held_dates):
 
 def generate_reports(store, folder, delivery, metrics, held_dates):
     target = delivery.expected_date
-    later_records = 0
+    later_records = store.count_after(target) if target else 0
     supplied = delivery.summarize()
     summary, sampling = {}, []
     n_flags = 0
@@ -74,16 +74,8 @@ def generate_reports(store, folder, delivery, metrics, held_dates):
     flag_fields = ('device', 'timestamp_utc', 'type', 'metric', 'value', 'detail')
     with writer(folder / 'readings.csv', fields) as readings, writer(folder / 'quality_flags.csv', flag_fields) as flags:
         # MongoStore returns device/time order. Process one station at a time.
-        for device, group in groupby(store.readings(), key=lambda d: d['device']):
-            # A replay must not use later readings to compute quality thresholds.
-            docs = []
-            for doc in group:
-                if target and doc['timestamp'].date() > target:
-                    later_records += 1
-                else:
-                    docs.append(doc)
-            if not docs:
-                continue
+        for device, group in groupby(store.readings(end=target), key=lambda d: d['device']):
+            docs = list(group)
             daily, rates, count = station_summary(device, docs, metrics, readings, flags, held_dates)
             sampling.append(rates)
             summary.update({(device, day): row for day, row in daily.items()})

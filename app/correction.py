@@ -1,5 +1,4 @@
 """Check the provider's entire replacement day before changing stored measurements."""
-from collections import Counter
 from itertools import batched
 from statistics import median
 
@@ -26,22 +25,23 @@ def checked_correction(store, rows, day, replace_day=False):
 
     supplied = delivery.summarize()
     removals = []
-    counts = Counter()
-    for doc in store.readings():
-        stored_day = doc['timestamp'].date()
-        if stored_day == day and key(doc) not in measurements:
+    for doc in store.readings(start=day, end=day):
+        if key(doc) not in measurements:
             if not replace_day:
                 raise ValueError('correction omits a stored reading for this day')
             removals.append({k: doc[k] for k in ('device', 'timestamp_us', 'measurements')})
-        if stored_day in REFERENCE:
-            counts[doc['device'], stored_day] += 1
 
-    held = store.held_dates() - {day}
+    # Count reference readings in MongoDB without transferring the documents.
+    available = day >= REFERENCE[-1] and not any(
+        d != day and store.day_state(d).get('status') in ('hold', 'pending') for d in REFERENCE)
+
     for device in STATIONS:
         row = supplied.get((device, day))
-        counts[device, day] = row['records'] if row else 0
-        reference = [counts[device, d] for d in REFERENCE if d not in held and d <= day]
-        typical = median(reference) if len(reference) == len(REFERENCE) and all(reference) else None
+        reference = []
+        if available:
+            received = row['records'] if row else 0
+            reference = [received if d == day else store.count_day(device, d) for d in REFERENCE]
+        typical = median(reference) if reference and all(reference) else None
         if removals and day > REFERENCE[-1] and typical is None:
             raise ValueError('restore the reference counts before removing readings')
         errors = problems(row, typical)

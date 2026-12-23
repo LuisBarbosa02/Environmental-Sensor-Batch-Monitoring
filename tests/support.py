@@ -7,12 +7,22 @@ class MemoryStore:
     def __init__(self):
         self.docs = {}
         self.statuses = {}
+        self.sources = {}
+        self.replaced = set()
 
-    def set_status(self, day, status):
+    def day_state(self, day):
+        return dict(status=self.statuses.get(day), replaced=day in self.replaced,
+                    pending_source=self.sources.get(day))
+
+    def set_status(self, day, status, *, source=None, protect=False):
         self.statuses[day] = status
+        self.sources[day] = source
+        if protect:
+            self.replaced.add(day)
 
-    def held_dates(self):
-        return {day for day, status in self.statuses.items() if status == 'hold'}
+    def held_dates(self, end=None):
+        return {day for day, status in self.statuses.items()
+                if status in ('hold', 'pending') and (end is None or day <= end)}
 
     def correct(self, changes):
         for doc, old in changes:
@@ -42,8 +52,19 @@ class MemoryStore:
         return len(docs)
     def count(self):
         return len(self.docs)
-    def readings(self):
-        return (self.docs[k] for k in sorted(self.docs))
+
+    def count_day(self, device, day):
+        return sum(d['device'] == device and d['timestamp'].date() == day for d in self.docs.values())
+
+    def count_after(self, day):
+        return sum(d['timestamp'].date() > day for d in self.docs.values())
+
+    def readings(self, start=None, end=None):
+        for k in sorted(self.docs):
+            doc = self.docs[k]
+            day = doc['timestamp'].date()
+            if (start is None or start <= day) and (end is None or day <= end):
+                yield doc
 
 
 def row(ts='1594512000.123456', **updates):

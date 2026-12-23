@@ -8,7 +8,6 @@ from .config import COUNT_TOLERANCE
 class Delivery:
     def __init__(self, expected_date=None):
         self.expected_date = expected_date
-        self.rejected_days = set()
         self.timestamps = defaultdict(set)
 
     def add(self, doc):

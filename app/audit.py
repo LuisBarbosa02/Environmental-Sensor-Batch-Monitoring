@@ -31,6 +31,10 @@ def start(output, path, metrics, expected_date):
 
 def save(folder, audit):
     atomic_json(folder / 'import_audit.json', audit)
+    publish(folder, audit)
+
+
+def publish(folder, audit):
     pointer = {k: audit[k] for k in ('run_id', 'status', 'reports_ready')}
     pointer['held_station_days'] = len(audit['holds'])
     atomic_json(folder.parent / 'latest_run.json', pointer)
@@ -61,4 +65,4 @@ def finish(folder, audit):
     if 'source_total' in audit:
         audit['unread_rows'] = audit['source_total'] - audit['source_rows']
     audit['finished_at'] = now()
-    save(folder, audit)
+    atomic_json(folder / 'import_audit.json', audit)

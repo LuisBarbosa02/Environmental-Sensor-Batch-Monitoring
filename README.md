@@ -14,7 +14,7 @@ City planners use daily temperature reports to decide which locations need inves
 
 [Stafford’s dataset](https://www.kaggle.com/datasets/garystafford/environmental-sensor-data-132k) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)) contains 405,184 readings from 12–20 July 2020. Three devices represent monitoring stations. All three reported every UTC hour on 13–15 July, providing a reference for testing 16–19 July.
 
-Python selects the device ID, timestamp and temperature from the included CSV. MongoDB stores up to 1,000 readings per batch. A unique index on device ID and timestamp prevents duplicates.
+Python selects the device ID, timestamp and temperature from the included CSV. MongoDB stores up to 1,000 readings per batch. A unique index on device ID and UTC timestamp in microseconds prevents duplicates and supports date searches.
 
 ## Setup
 
@@ -49,11 +49,13 @@ docker compose run --rm importer python -m app.main --csv reports/day19.csv --ex
 
 Expect 51,194 readings, zero new inserts and no holds. Each station must cover all 24 UTC hours and stay within 10% of its median daily count for 13–15 July.
 
+Run one import at a time. After an interruption, repeat the same command with the same file. Unfinished archive dates stay pending until a successful retry or a confirmed daily import.
+
 Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/import_audit.json`. Check `missing_delivery_periods` for gaps between recorded dates. Request those files, import each with its expected UTC date, then rerun the latest day to refresh the reports.
 
 | Exit code | Action |
 |---|---|
-| 0 | Confirm `reports_ready: true` and release only valid results. |
+| 0 | Check that both JSON files show `completed` and `reports_ready: true`. Release only valid results. |
 | 2 | Check `holds` and `rejected_rows.csv`. Request corrected data and retry. |
 | 1 | Check the error, database connection and disk space. Fix the problem and retry. |
 
@@ -73,9 +75,13 @@ Use `--corrected` when every stored device and timestamp pair is present. Use `-
 docker compose run --rm importer python -m app.main --csv data/2020-07-19_corrected.csv --expected-date 2020-07-19 --replace-day
 ```
 
-Both modes check the file before writing. A replacement saves omitted readings in `planned_removals.json` before removing them. Check `removed`, `corrected` and `reports_ready` in the audit. Retry interruptions with the same file and command. A plausible but incorrect value can pass validation, so confirm changes with the provider.
+Both modes check the complete file against the selected UTC day and reference counts. A replacement saves omitted readings in `planned_removals.json` before deleting them. Ordinary imports cannot add new timestamps to a replaced day. Use a confirmed correction to add them. Check `removed`, `corrected` and `reports_ready` in the audit.
+
+When upgrading, rebuild the importer. Setup removes the old plain `device_1_timestamp_1` index. To protect days replaced with a previous version, rerun `--replace-day` with the latest confirmed file for each such day.
 
 ## Environmental analyst
+
+Daily reports include history through the expected UTC date. MongoDB counts later readings separately. Full archive reports include all stored dates.
 
 1. Open `temperature_review.csv` in the approved run folder. Filter for `review readings`. This flags three consecutive valid days above the station’s average daily temperature for 13–15 July.
 2. Check `quality_flags.csv` and nearby readings in `readings.csv` for sensor errors before recommending a visit.
