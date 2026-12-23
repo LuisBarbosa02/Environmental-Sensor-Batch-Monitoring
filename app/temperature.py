@@ -5,6 +5,11 @@ from statistics import fmean, median
 from .config import REFERENCE, REVIEW_DAYS, STATIONS
 from .coverage import problems
 
+# Ignore arithmetic noise in daily averages. This is independent of sensor accuracy.
+ROUNDING_TOLERANCE_C = 1e-12
+EXTRA_PLACES = 12
+DISPLAY_PLACES = 4
+
 COLUMNS = ('device', 'date_utc', 'records', 'hours_covered', 'reference_count',
            'mean_c', 'reference_c', 'difference_c', 'consecutive_days', 'decision')
 
@@ -44,6 +49,7 @@ def assess_station(device, rows, dates, supplied, delivery_dates, held_dates):
             if row and incoming and incoming['records'] < row['records'] and not errors:
                 errors.append('delivery omits stored readings')
         delta = None
+        places = DISPLAY_PLACES
         if errors:
             decision = 'hold - ' + ', '.join(errors)
         elif day < REFERENCE[0]:
@@ -54,6 +60,11 @@ def assess_station(device, rows, dates, supplied, delivery_dates, held_dates):
             decision = 'hold - incomplete reference'
         else:
             delta = temp - baseline
+            if abs(delta) <= ROUNDING_TOLERANCE_C:
+                delta = 0.0
+                temp = baseline  # Keep tied values identical in the review, even at rounding boundaries.
+            elif round(delta, places) == 0 or round(temp, places) == round(baseline, places):
+                places = EXTRA_PLACES
             streak = streak + 1 if delta > 0 else 0
             decision = 'review readings' if streak >= REVIEW_DAYS else 'monitor'
         if delta is None:
@@ -61,9 +72,9 @@ def assess_station(device, rows, dates, supplied, delivery_dates, held_dates):
         yield dict(device=device, date_utc=day.isoformat(),
                    records=row['records'] if row else 0, hours_covered=row['hours_covered'] if row else 0,
                    reference_count=typical if day >= REFERENCE[-1] else None,
-                   mean_c=round(temp, 4) if temp is not None else None,
-                   reference_c=round(baseline, 4) if baseline is not None and day >= REFERENCE[-1] else None,
-                   difference_c=round(delta, 4) if delta is not None else None,
+                   mean_c=round(temp, places) if temp is not None else None,
+                   reference_c=round(baseline, places) if baseline is not None and day >= REFERENCE[-1] else None,
+                   difference_c=round(delta, places) if delta is not None else None,
                    consecutive_days=streak, decision=decision)
 
 

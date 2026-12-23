@@ -126,6 +126,37 @@ class DailyWorkflow(unittest.TestCase):
         self.send(samples(16, 21) + samples(17, 20) + samples(18, 21))
         self.assertEqual(self.decision(18)['consecutive_days'], '1')
 
+    def test_decimal_reference_tie_cannot_trigger_review(self):
+        self.store = MemoryStore()
+        data = samples(13, 18.5) + samples(14, 18.6) + samples(15, 18.7)
+        audit = self.send(data + samples(16, 18.6) + samples(17, 18.6) + samples(18, 18.6))
+        self.assertEqual(audit['review_candidates'], 0)
+        for day in (16, 17, 18):
+            row = self.decision(day)
+            self.assertEqual(row['decision'], 'monitor')
+            self.assertEqual(row['consecutive_days'], '0')
+            self.assertEqual(float(row['difference_c']), 0.0)
+            self.assertEqual(row['mean_c'], row['reference_c'])
+
+    def test_small_temperature_differences_remain_visible(self):
+        self.send(samples(16, 20.00001) + samples(17, 20.00001) +
+                  samples(18, 20.00001) + samples(19, 19.99999))
+        warm, cool = self.decision(18), self.decision(19)
+        self.assertEqual((warm['decision'], warm['consecutive_days']), ('review readings', '3'))
+        self.assertEqual((cool['decision'], cool['consecutive_days']), ('monitor', '0'))
+        self.assertEqual(warm['difference_c'], '0.00001')
+        self.assertEqual(cool['difference_c'], '-0.00001')
+        self.assertGreater(float(warm['mean_c']), float(warm['reference_c']))
+        self.assertLess(float(cool['mean_c']), float(cool['reference_c']))
+
+    def test_rounded_means_do_not_hide_a_nonzero_difference(self):
+        self.store = MemoryStore()
+        self.send(samples(13, 20.00001) + samples(14, 20.00001) +
+                  samples(15, 20.00001) + samples(16, 19.999951))
+        result = self.decision(16)
+        self.assertLess(float(result['mean_c']), float(result['reference_c']))
+        self.assertEqual(float(result['difference_c']), -0.000059)
+
     def test_reference_requires_all_three_days(self):
         self.store = MemoryStore()
         self.send(samples(13) + samples(14) + samples(16, 25))

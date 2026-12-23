@@ -2,6 +2,7 @@
 import csv
 from contextlib import contextmanager
 from datetime import date, timedelta
+from decimal import Decimal
 from itertools import groupby
 from statistics import fmean
 from tempfile import TemporaryFile
@@ -111,7 +112,11 @@ def generate_reports(store, folder, delivery, metrics, held_dates):
     with writer(folder / 'sampling_summary.csv', quality.SAMPLING_FIELDS) as table:
         table.writerows(sampling)
     with writer(folder / 'temperature_review.csv', temperature.COLUMNS) as table:
-        table.writerows(decisions)
+        for row in decisions:
+            # Keep small differences in plain decimal notation in the CSV.
+            if row['difference_c'] is not None:
+                row = dict(row, difference_c=format(Decimal(str(row['difference_c'])), 'f'))
+            table.writerow(row)
     gap_source = supplied if target is None else summary
     return dict(reported_records=sum(r['records'] for r in summary.values()),
                 later_records_excluded=later_records, device_days=len(summary),
