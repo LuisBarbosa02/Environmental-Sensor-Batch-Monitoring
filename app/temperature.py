@@ -67,6 +67,17 @@ def assess_station(device, rows, dates, supplied, delivery_dates, held_dates):
                    consecutive_days=streak, decision=decision)
 
 
+def withhold_day(decisions, target):
+    """Suppress comparisons for every station on a held day, retaining specific errors."""
+    iso_day = target.isoformat()
+    for row in decisions:
+        if row['date_utc'] != iso_day:
+            continue
+        if not row['decision'].startswith('hold'):
+            row['decision'] = 'hold - daily delivery'
+        row.update(mean_c=None, difference_c=None, consecutive_days=0)
+
+
 def archive_coverage_holds(decisions, supplied):
     """Persist missing coverage for supplied days, not later days waiting on a reference."""
     days = {day for _, day in supplied}

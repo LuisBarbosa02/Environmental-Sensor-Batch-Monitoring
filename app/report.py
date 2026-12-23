@@ -95,12 +95,16 @@ def generate_reports(store, folder, delivery, metrics, held_dates):
             store.set_status(day, 'hold')
         if affected:
             decisions = temperature.review(summary, supplied, target, held_dates | affected)
+    # Keep the station-specific causes in the audit before withholding the whole day.
+    holds, held = delivery_holds(decisions, supplied, target)
+    if target is not None and held:
+        temperature.withhold_day(decisions, target)
     with writer(folder / 'temperature_review.csv', temperature.COLUMNS) as table:
         table.writerows(decisions)
-    holds, held = delivery_holds(decisions, supplied, target)
+    gap_source = supplied if target is None else summary
     return dict(reported_records=sum(r['records'] for r in summary.values()),
                 later_records_excluded=later_records, device_days=len(summary),
                 devices=len(sampling), quality_flags=n_flags,
                 holds=holds, delivery_held=held,
-                missing_delivery_periods=missing_delivery_periods(summary, target),
+                missing_delivery_periods=missing_delivery_periods(gap_source, target),
                 review_candidates=sum(row['decision'] == 'review readings' for row in decisions))

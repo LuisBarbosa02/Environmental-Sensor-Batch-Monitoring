@@ -442,3 +442,57 @@ class DailyWorkflow(unittest.TestCase):
             self.assertEqual(self.send(clean, 16, replace_day=True)['status'], 'failed')
         self.assertFalse(self.send(clean, 16)['reports_ready'])
         self.assertTrue(self.send(clean, 16, replace_day=True)['reports_ready'])
+
+    def test_archive_needs_an_eligible_day_from_the_file(self):
+        # Valid reference days already in storage must not release a bad archive.
+        audit = self.send(samples(16, count=24) + samples(17, count=24))
+        self.assertEqual(len(audit['holds']), 6)
+        self.assertTrue(audit['delivery_held'])
+        self.assertFalse(audit['reports_ready'])
+        pointer = json.loads((self.root / 'latest_run.json').read_text())
+        self.assertFalse(pointer['reports_ready'])
+
+    def test_archive_without_reference_has_no_eligible_day(self):
+        self.store = MemoryStore()
+        audit = self.send(samples(16) + samples(17))
+        self.assertFalse(audit['reports_ready'])
+        self.assertTrue(audit['delivery_held'])
+        self.assertEqual(self.decision(16)['decision'], 'hold - incomplete reference')
+
+    def test_mixed_archive_releases_only_valid_days(self):
+        audit = self.send(samples(16) + samples(17)[100:])
+        self.assertTrue(audit['reports_ready'])
+        self.assertFalse(audit['delivery_held'])
+        self.assertEqual(self.decision(16)['decision'], 'monitor')
+        self.assertTrue(self.decision(17)['decision'].startswith('hold'))
+
+    def test_archive_gaps_use_the_file_even_when_history_is_complete(self):
+        self.send(samples(17, 21), 17)
+        gap = self.send(samples(16, 21) + samples(18, 21))
+        self.assertEqual(gap['missing_delivery_periods'],
+                         [{'start': '2020-07-17', 'end': '2020-07-17', 'days': 1}])
+        self.assertTrue(gap['reports_ready'])
+        complete = self.send(samples(16, 21) + samples(17, 21) + samples(18, 21))
+        self.assertEqual(complete['missing_delivery_periods'], [])
+
+    def test_held_third_day_cannot_trigger_review(self):
+        self.send(samples(16, 21) + samples(17, 21))
+        audit = self.send(samples(18, 21)[100:], 18)
+        self.assertFalse(audit['reports_ready'])
+        self.assertEqual(audit['review_candidates'], 0)
+        self.assertIn('missing station', audit['holds'][0]['decision'])
+        for device in STATIONS:
+            result = self.decisions[device, '2020-07-18']
+            self.assertTrue(result['decision'].startswith('hold'))
+            self.assertEqual((result['difference_c'], result['consecutive_days']), ('', '0'))
+        fixed = self.send(samples(18, 21), 18)
+        self.assertTrue(fixed['reports_ready'])
+        self.assertEqual(fixed['review_candidates'], 3)
+
+    def test_held_day_keeps_previous_review_candidates(self):
+        self.send(samples(16, 21) + samples(17, 21) + samples(18, 21))
+        audit = self.send(samples(19, 21)[100:], 19)
+        self.assertFalse(audit['reports_ready'])
+        self.assertEqual(audit['review_candidates'], 3)
+        self.assertEqual(self.decision(18)['decision'], 'review readings')
+        self.assertEqual(self.decision(18)['consecutive_days'], '3')

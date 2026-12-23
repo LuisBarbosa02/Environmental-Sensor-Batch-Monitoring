@@ -51,7 +51,9 @@ Expect 51,194 readings, zero new inserts and no holds. Each station must cover a
 
 Run one import at a time. After an interruption, repeat the same command with the same file. Unfinished archive dates stay pending until a successful retry or a confirmed daily import.
 
-Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/import_audit.json`. Check `missing_delivery_periods` for gaps between recorded dates. Request those files, import each with its expected UTC date, then rerun the latest day to refresh the reports.
+Find the latest `run_id` in `reports/latest_run.json`. Open `reports/<run_id>/import_audit.json`. For daily imports, `missing_delivery_periods` lists gaps in stored history through the expected date. For archives, it lists gaps between dates in the submitted file. Request any missing files, import each with its expected date and rerun the latest day to refresh reports. Skip dates already stored.
+
+The audit lists the stations that failed. A daily hold suspends all stations for that date and preserves earlier results. An archive needs at least one eligible day in the file and no rejected rows. Release only eligible days.
 
 | Exit code | Action |
 |---|---|

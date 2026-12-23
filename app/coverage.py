@@ -25,10 +25,11 @@ class Delivery:
 
 
 def missing_delivery_periods(summary, expected_date):
-    """List gaps between observed days up to the scheduled day, without expanding years of dates."""
-    if expected_date is None:
-        return []
-    days = sorted({day for _, day in summary} | {expected_date})
+    """Find internal gaps in an archive or in stored history through a daily delivery."""
+    observed = {day for _, day in summary}
+    if expected_date is not None:
+        observed.add(expected_date)
+    days = sorted(observed)
     gaps = []
     for previous, current in zip(days, days[1:]):
         if (current - previous).days > 1:
@@ -63,7 +64,7 @@ def delivery_holds(decisions, supplied, target):
             hold['received_records'] = incoming.get('records', 0)
             hold['missing_hours_utc'] = incoming.get('missing_hours_utc', list(range(24)))
         holds.append(hold)
-    if target is None and len(input_dates) == 1:
-        target = next(iter(input_dates))
-    held = any(r['date_utc'] == str(target) for r in holds)
-    return holds, held
+    # Only a fully eligible day in this delivery can make reports available.
+    delivered = {target} if target is not None else input_dates
+    held_dates = {date.fromisoformat(row['date_utc']) for row in holds}
+    return holds, not (delivered - held_dates)
